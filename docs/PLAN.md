@@ -110,6 +110,9 @@ bookings     id, trip_id, stop_id?, type(hotel|ticket|activity|restaurant|transp
              title, provider, confirmation_no, starts_at, ends_at, address, phone,
              cost, paid(paid|pay_at_venue|partial), guests, notes, extracted_from_ai
 booking_files id, booking_id, filename, mime, bytes(bytea)        -- PDFs/screenshots, crew-only
+user_notes   id, trip_id, author_id, target(stop|place|point|day|trip), stop_id?, place_id?,
+             lat?, lng?, day?, body(markdown), visibility(private|crew|public),
+             pinned, color, created_at, updated_at
 place_notes  place_key(place_id or rounded lat,lng), content(jsonb), sources(jsonb),
              model, generated_at, generated_by                     -- shared across trips
 ```
@@ -193,6 +196,19 @@ For every stop, a **Notes** tab with practical, place-specific info:
 - **Bulk:** "Generate notes for all stops" fills only the missing ones. Bulk runs use the Message Batches API (50% cheaper, results within minutes to hours); a single place generates live.
 - Visible to everyone (general info). Generating/regenerating is crew-only.
 - The co-pilot reads these notes, so "is there parking at Kumbhalgarh?" is answered from the cache instead of a new web search.
+
+### 5.8 Crew notes (user-written)
+Any logged-in user can write their own notes, separate from the AI place notes.
+
+- **Attach a note to:** a stop, any Google place (even one that isn't a stop), any point on the map (long-press / right-click → "Add note here"), a day of the trip, or the trip as a whole.
+- **Visibility per note:**
+  - *Private*: only the author sees it (personal reference).
+  - *Crew*: every logged-in user sees it (default).
+  - *Public*: also visible to visitors without login.
+- **On the map:** a "Notes" layer shows small note markers in the author's colour; toggle it on/off. Notes on a stop also show in that stop's card next to the AI notes and bookings.
+- **Notes panel:** all notes in one list, filter by mine / crew / day / place, search the text, pin important ones to the top.
+- Markdown text (lists, links, checkboxes), edit/delete by the author (admin can delete any), "edited" timestamp.
+- **AI uses them:** the co-pilot reads crew and public notes (and the asking user's own private notes, never anyone else's), so "what did Rohan say about the Udaipur parking?" works.
 
 ---
 
@@ -279,7 +295,7 @@ Each phase ends with a deploy to `trip.z0xm.com`.
 | # | Phase | Deliverables |
 |---|---|---|
 | 1 | **Foundation** | Next.js app, theme, Postgres + Drizzle, auth (admin + members), Admin user management, dark Google map, Dockerfile, Dokploy deploy |
-| 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
+| 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, crew notes (stops/places/map points, visibility, notes layer & panel), toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
 | 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings |
 | 4 | **Live** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual |
 | 5 | **Road-trip tools** | Fuel planner + next pump, nearby search (parking/food/washroom), weather at arrival, Drive Mode, Open-in-Google-Maps |
