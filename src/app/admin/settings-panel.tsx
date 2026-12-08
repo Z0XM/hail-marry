@@ -10,7 +10,17 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 
-type Settings = { region_states: string[]; available_states: string[]; timing: TimingSettings; live_public: boolean };
+type Settings = {
+  region_states: string[];
+  available_states: string[];
+  timing: TimingSettings;
+  live_public: boolean;
+  ai_model: string;
+  ai_effort: string;
+  ai_daily_cap_usd: number;
+  ai_configured: boolean;
+};
+type AiUsage = { today: string; rows: { day: string; model: string; userId: number; name: string; input: number; output: number; cacheRead: number; costUsd: number }[] };
 type Usage = { rows: { day: string; sku: string; calls: number; cacheHits: number }[] };
 
 export function RegionPanel() {
@@ -189,6 +199,92 @@ export function LivePanel() {
             )
           }
         />
+      </div>
+    </section>
+  );
+}
+
+export function AiPanel() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/admin/settings") });
+  const usage = useQuery({ queryKey: ["ai-usage-admin"], queryFn: () => api<AiUsage>("/api/admin/ai-usage") });
+  const [cap, setCap] = useState<string | null>(null);
+  if (!data) return null;
+  const put = (json: Partial<Settings>) =>
+    api("/api/admin/settings", { method: "PUT", json }).then(
+      () => qc.invalidateQueries({ queryKey: ["settings"] }),
+      (e: Error) => toast.error(e.message),
+    );
+  const rows = usage.data?.rows ?? [];
+  const byUser = new Map<string, { today: number; month: number }>();
+  const today = usage.data?.today;
+  for (const r of rows) {
+    const u = byUser.get(r.name) ?? { today: 0, month: 0 };
+    u.month += r.costUsd;
+    if (r.day === today) u.today += r.costUsd;
+    byUser.set(r.name, u);
+  }
+  const total = rows.reduce((t, r) => t + r.costUsd, 0);
+  return (
+    <section className="hud space-y-3 p-4">
+      <h2 className="font-mono text-sm font-semibold tracking-wider">AI CO-PILOT</h2>
+      {!data.ai_configured && <p className="text-xs text-warning">ANTHROPIC_API_KEY is not set on the server — AI features are off.</p>}
+      <div className="flex flex-wrap items-end gap-4 text-xs">
+        <label className="space-y-1">
+          <div className="text-muted-foreground">Default model</div>
+          <select value={data.ai_model} onChange={(e) => put({ ai_model: e.target.value })} className="h-8 rounded-md border border-input bg-transparent px-2">
+            <option value="claude-haiku-5-5">Haiku 5.5 (fast, cheapest)</option>
+            <option value="claude-sonnet-5-5">Sonnet 5.5 (smarter)</option>
+          </select>
+        </label>
+        <label className="space-y-1">
+          <div className="text-muted-foreground">Effort</div>
+          <select value={data.ai_effort} onChange={(e) => put({ ai_effort: e.target.value })} className="h-8 rounded-md border border-input bg-transparent px-2">
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+          </select>
+        </label>
+        <label className="space-y-1">
+          <div className="text-muted-foreground">Daily cap per person (US$, 0 = off)</div>
+          <div className="flex gap-1.5">
+            <Input className="h-8 w-24" type="number" min={0} max={50} step={0.1} value={cap ?? String(data.ai_daily_cap_usd)} onChange={(e) => setCap(e.target.value)} />
+            {cap != null && (
+              <Button size="sm" onClick={() => put({ ai_daily_cap_usd: Number(cap) }).then(() => setCap(null))}>
+                Save
+              </Button>
+            )}
+          </div>
+        </label>
+      </div>
+      <p className="text-[11px] text-muted-foreground">People can switch Haiku ↔ Sonnet in the chat; the cap applies either way. Place notes and booking extraction count too.</p>
+      <div>
+        <div className="mb-1 flex justify-between font-mono text-[11px] text-muted-foreground">
+          <span>Spend, last 30 days</span>
+          <span>US$ {total.toFixed(3)}</span>
+        </div>
+        {byUser.size === 0 ? (
+          <p className="text-xs text-muted-foreground">No AI usage yet.</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead className="text-left text-muted-foreground">
+              <tr>
+                <th className="font-normal">Person</th>
+                <th className="text-right font-normal">Today</th>
+                <th className="text-right font-normal">30 days</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono">
+              {[...byUser].map(([name, u]) => (
+                <tr key={name}>
+                  <td className="font-sans">{name}</td>
+                  <td className="text-right">{u.today.toFixed(3)}</td>
+                  <td className="text-right">{u.month.toFixed(3)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   );

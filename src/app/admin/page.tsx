@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/shell/logo";
 import { getCurrentUser } from "@/lib/auth/session";
 import { CrewPanel } from "./crew-panel";
-import { LivePanel, RegionPanel, TimingPanel, UsagePanel } from "./settings-panel";
+import { AiPanel, LivePanel, RegionPanel, TimingPanel, UsagePanel } from "./settings-panel";
 import { UsersPanel } from "./users-panel";
 
 export default async function AdminPage() {
@@ -27,6 +27,7 @@ export default async function AdminPage() {
         <CrewPanel />
         <TimingPanel />
         <LivePanel />
+        <AiPanel />
         <RegionPanel />
         <UsagePanel />
       </div>

@@ -2,6 +2,7 @@
 
 import { useWeather } from "@/components/tools/use-weather";
 import { WeatherBlock } from "@/components/tools/weather-chip";
+import { PlaceNotesCard } from "@/components/ai/place-notes-card";
 import { directionsUrls } from "@/lib/geo/gmaps";
 import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
@@ -50,6 +51,7 @@ export function SelectionCard({
 }) {
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
+  const aiOpen = useUI((s) => s.aiOpen);
   const [editing, setEditing] = useState<NoteDTO | null>(null);
   if (!selection) return null;
 
@@ -74,7 +76,7 @@ export function SelectionCard({
   if (!content) return null;
 
   return (
-    <div className="hud absolute inset-x-2 bottom-2 z-20 max-h-[60vh] overflow-y-auto p-4 md:inset-x-auto md:bottom-24 md:right-3 md:w-96">
+    <div className={cn("hud absolute inset-x-2 bottom-2 z-20 max-h-[60vh] overflow-y-auto p-4 md:inset-x-auto md:bottom-24 md:right-3 md:w-96", aiOpen && "md:right-[25.5rem]")}>
       <button className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:text-foreground" onClick={() => select(null)} aria-label="Close">
         <X className="size-4" />
       </button>
@@ -168,6 +170,7 @@ function PlaceView({
         </div>
       )}
       {!loading && user && !hasTrip && <p className="text-xs text-muted-foreground">Set up the trip first to add stops.</p>}
+      {!sel.loading && place.name !== "…" && <PlaceNotesCard place={place} crew={!!user} />}
       <a href={mapsLink(place.lat, place.lng, place.placeId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary">
         <ExternalLink className="size-3" /> Open in Google Maps
       </a>
@@ -274,6 +277,7 @@ function StopView({
         </div>
       )}
       {time && <WeatherBlock w={weather[`s${stop.id}`]} label={`forecast ${fmtTime(time.arriveAt ?? time.departAt ?? 0)}`} />}
+      {stop.kind !== "anchor" && <PlaceNotesCard place={{ name: stop.name, address: stop.address, lat: stop.lat, lng: stop.lng, placeId: stop.placeId, stopId: stop.id }} crew={!!user} />}
       {whatIf && (
         <div className="space-y-2 rounded-md border border-dashed border-primary/50 bg-primary/5 p-2.5">
           <div className="hud-label text-primary">if you add it</div>

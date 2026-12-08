@@ -50,6 +50,11 @@ type UI = {
   setNearby: (n: NearbySearch | null) => void;
   driveMode: boolean;
   setDriveMode: (on: boolean) => void;
+  /** Places the co-pilot found, drawn as AI markers. */
+  aiPlaces: { title: string; places: AiPlace[] } | null;
+  setAiPlaces: (p: { title: string; places: AiPlace[] } | null) => void;
+  aiOpen: boolean;
+  setAiOpen: (o: boolean) => void;
   /** Booking editor: null = closed. */
   bookingDraft: BookingDraft | null;
   setBookingDraft: (d: BookingDraft | null) => void;
@@ -66,6 +71,8 @@ type UI = {
   camera: { req: Camera; seq: number } | null;
   flyTo: (c: Camera) => void;
 };
+
+export type AiPlace = { placeId: string | null; name: string; lat: number; lng: number; address: string | null; rating: number | null };
 
 export type NearbySearch = { kind: NearbyKind; where: string; results: NearbyPlace[]; loading?: boolean };
 
@@ -100,6 +107,10 @@ export const useUI = create<UI>((set) => ({
   setNearby: (nearby) => set({ nearby }),
   driveMode: false,
   setDriveMode: (driveMode) => set({ driveMode }),
+  aiPlaces: null,
+  setAiPlaces: (aiPlaces) => set({ aiPlaces }),
+  aiOpen: false,
+  setAiOpen: (aiOpen) => set({ aiOpen }),
   bookingDraft: null,
   setBookingDraft: (bookingDraft) => set({ bookingDraft }),
   toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),

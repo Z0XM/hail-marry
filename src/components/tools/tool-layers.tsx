@@ -1,7 +1,7 @@
 "use client";
 
 import { AdvancedMarker, useMap } from "@vis.gl/react-google-maps";
-import { Fuel } from "lucide-react";
+import { Fuel, Sparkles } from "lucide-react";
 import { useEffect } from "react";
 import { useUI } from "@/components/trip/store";
 import type { RefuelPoint } from "@/lib/trip/fuel";
@@ -59,4 +59,29 @@ export function TrafficLayer() {
     return () => layer.setMap(null);
   }, [map, on]);
   return null;
+}
+
+/** Places the co-pilot found. Click one to inspect / add it. */
+export function AiPlaceMarkers() {
+  const ai = useUI((s) => s.aiPlaces);
+  const select = useUI((s) => s.select);
+  if (!ai?.places.length) return null;
+  return (
+    <>
+      {ai.places.map((p, i) => (
+        <AdvancedMarker
+          key={`${p.placeId ?? i}`}
+          position={{ lat: p.lat, lng: p.lng }}
+          zIndex={45}
+          title={p.name}
+          onClick={() => select({ kind: "place", place: { placeId: p.placeId, name: p.name, address: p.address, lat: p.lat, lng: p.lng, state: null }, allowed: true })}
+        >
+          <div className="flex items-center gap-1 rounded-full border border-info/60 bg-background/90 py-0.5 pl-1 pr-1.5 text-[10px] text-info shadow-[0_0_8px] shadow-info/40">
+            <Sparkles className="size-3" />
+            <span className="max-w-28 truncate">{p.name}</span>
+          </div>
+        </AdvancedMarker>
+      ))}
+    </>
+  );
 }

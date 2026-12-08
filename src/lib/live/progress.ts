@@ -55,36 +55,7 @@ export function computeProgress(schedule: Schedule, members: LiveMember[], now: 
   const legs = journeys.flatMap((j) => j.legs);
   if (!legs.length) return null;
 
-  // Nearest leg, with a time penalty so the return trip on the same highway isn't confused with
-  // the way out: 1 hour away from the leg's planned window counts like 5 km off the road.
-  let best: { leg: LegTime; d: number; fraction: number; score: number } | null = null;
-  for (const leg of legs) {
-    if (!leg.polyline) continue;
-    const g = geometry(leg.polyline);
-    if (g.pts.length < 2) continue;
-    // Closest point on any segment of the line (not just its vertices).
-    let bd = Infinity;
-    let along = 0;
-    const kx = Math.cos((p.lat * Math.PI) / 180);
-    for (let i = 1; i < g.pts.length; i++) {
-      const a = g.pts[i - 1];
-      const b = g.pts[i];
-      const ax = (b.lng - a.lng) * kx;
-      const ay = b.lat - a.lat;
-      const px = (p.lng - a.lng) * kx;
-      const py = p.lat - a.lat;
-      const len2 = ax * ax + ay * ay;
-      const t = len2 > 0 ? Math.max(0, Math.min(1, (px * ax + py * ay) / len2)) : 0;
-      const q = { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
-      const d = haversineMeters(q, p);
-      if (d < bd) [bd, along] = [d, g.cum[i - 1] + (g.cum[i] - g.cum[i - 1]) * t];
-    }
-    const total = g.cum.at(-1)!;
-    const fraction = total > 0 ? along / total : 0;
-    const off = now < leg.departAt ? leg.departAt - now : now > leg.arriveAt ? now - leg.arriveAt : 0;
-    const score = bd + (off / 3600_000) * 5_000;
-    if (!best || score < best.score) best = { leg, d: bd, fraction, score };
-  }
+  const best = nearestLeg(legs, p, now);
   if (!best) return null;
 
   // Sitting at the end of a leg = at the next stop: count as the start of the following leg.
@@ -118,4 +89,41 @@ export function computeProgress(schedule: Schedule, members: LiveMember[], now: 
     driftMin: Math.round((etaNext - plannedNext) / 60_000),
     speedKmh: lead.speed != null ? Math.round(lead.speed * 3.6) : null,
   };
+}
+
+/**
+ * The leg closest to a point and how far along it (0–1). With `now`, legs far from their
+ * planned time window are penalised: 1 hour away counts like 5 km off the road, so the
+ * return trip on the same highway isn't confused with the way out.
+ */
+export function nearestLeg(legs: LegTime[], p: { lat: number; lng: number }, now?: number) {
+  let best: { leg: LegTime; d: number; fraction: number; score: number } | null = null;
+  for (const leg of legs) {
+    if (!leg.polyline) continue;
+    const g = geometry(leg.polyline);
+    if (g.pts.length < 2) continue;
+    // Closest point on any segment of the line (not just its vertices).
+    let bd = Infinity;
+    let along = 0;
+    const kx = Math.cos((p.lat * Math.PI) / 180);
+    for (let i = 1; i < g.pts.length; i++) {
+      const a = g.pts[i - 1];
+      const b = g.pts[i];
+      const ax = (b.lng - a.lng) * kx;
+      const ay = b.lat - a.lat;
+      const px = (p.lng - a.lng) * kx;
+      const py = p.lat - a.lat;
+      const len2 = ax * ax + ay * ay;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, (px * ax + py * ay) / len2)) : 0;
+      const q = { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
+      const d = haversineMeters(q, p);
+      if (d < bd) [bd, along] = [d, g.cum[i - 1] + (g.cum[i] - g.cum[i - 1]) * t];
+    }
+    const total = g.cum.at(-1)!;
+    const fraction = total > 0 ? along / total : 0;
+    const off = now == null ? 0 : now < leg.departAt ? leg.departAt - now : now > leg.arriveAt ? now - leg.arriveAt : 0;
+    const score = bd + (off / 3600_000) * 5_000;
+    if (!best || score < best.score) best = { leg, d: bd, fraction, score };
+  }
+  return best;
 }

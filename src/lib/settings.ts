@@ -8,6 +8,10 @@ export const DEFAULT_SETTINGS = {
   region_states: ["Maharashtra", "Gujarat", "Madhya Pradesh", "Rajasthan", "Haryana", "Delhi"] as string[],
   ai_model: "claude-haiku-5-5" as string,
   ai_effort: "medium" as string,
+  /** Per-user daily spend cap for the co-pilot, in US dollars (0 = AI off). */
+  ai_daily_cap_usd: 0.5 as number,
+  /** Running Message Batch for bulk place notes, if any. */
+  ai_notes_batch: null as { id: string; startedAt: string; keys: string[] } | null,
   /** Public (logged-out) visitors see live positions. */
   live_public: true as boolean,
   timing: {

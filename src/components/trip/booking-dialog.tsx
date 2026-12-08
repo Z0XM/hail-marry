@@ -1,7 +1,8 @@
 "use client";
 
-import { FileText, Loader2, Paperclip, Trash2, X } from "lucide-react";
+import { FileText, Loader2, Paperclip, Sparkles, Trash2, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -113,8 +114,32 @@ function BookingForm({ bundle, draft, existing, onDone }: { bundle: TripBundle; 
 
   const stopsByJourney = bundle.journeys.map((j) => ({ j, stops: bundle.stops.filter((s) => s.journeyId === j.id) }));
 
+  const fill = (b: Extracted, file: File | null) => {
+    const q = (b.place_name ?? b.title).toLowerCase();
+    const stop = bundle.stops.find((s) => s.name.length > 3 && (q.includes(s.name.toLowerCase()) || s.name.toLowerCase().includes(q)));
+    setF((x) => ({
+      ...x,
+      type: b.type,
+      title: b.title || x.title,
+      stopId: x.stopId ?? stop?.id ?? null,
+      startsAt: b.starts_at ? toLocalInput(b.starts_at) : x.startsAt,
+      endsAt: b.ends_at ? toLocalInput(b.ends_at) : x.endsAt,
+      provider: b.provider ?? x.provider,
+      confirmationNo: b.confirmation_no ?? x.confirmationNo,
+      address: b.address ?? x.address,
+      phone: b.phone ?? x.phone,
+      cost: b.cost != null ? String(b.cost) : x.cost,
+      costBasis: b.cost_basis,
+      paymentStatus: b.payment_status,
+      paidAmount: b.paid_amount != null ? String(b.paid_amount) : x.paidAmount,
+      notes: b.notes ?? x.notes,
+    }));
+    if (file) setPending((p) => [...p, file]);
+  };
+
   return (
     <div className="space-y-3">
+      {!existing && <ImportBox onExtract={fill} />}
       <div className="flex flex-wrap gap-1">
         {(Object.keys(BOOKING_TYPES) as BookingType[]).map((t) => (
           <button
@@ -309,6 +334,78 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div className="space-y-1">
       <div className="hud-label">{label}</div>
       {children}
+    </div>
+  );
+}
+
+type Extracted = {
+  type: BookingType;
+  title: string;
+  provider: string | null;
+  confirmation_no: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  address: string | null;
+  phone: string | null;
+  cost: number | null;
+  cost_basis: "total" | "per_person";
+  payment_status: "unpaid" | "paid" | "pay_at_venue" | "partial";
+  paid_amount: number | null;
+  place_name: string | null;
+  notes: string | null;
+};
+
+/** Paste a confirmation email or attach the PDF/screenshot; the AI fills the form for you to check. */
+function ImportBox({ onExtract }: { onExtract: (b: Extracted, file: File | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("text", text);
+      if (file) fd.set("file", file);
+      const res = await fetch("/api/ai/extract-booking", { method: "POST", body: fd });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? "Couldn't read that");
+      onExtract(j.booking, file);
+      setOpen(false);
+      toast.success("Filled from the confirmation — check the details");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <button onClick={() => setOpen(true)} className="flex w-full items-center gap-2 rounded-md border border-dashed border-info/50 px-2.5 py-2 text-left text-xs text-info hover:bg-info/5">
+        <Sparkles className="size-3.5" /> Fill from a confirmation email, PDF or screenshot
+      </button>
+    );
+  return (
+    <div className="space-y-2 rounded-md border border-info/40 p-2.5">
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Paste the confirmation email text…"
+        rows={4}
+        className="w-full rounded-md border border-input bg-transparent p-2 text-xs"
+      />
+      <div className="flex items-center gap-2">
+        <label className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+          <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          {file ? file.name : "or attach PDF / image"}
+        </label>
+        <Button size="sm" className="ml-auto" disabled={busy || (!text.trim() && !file)} onClick={run}>
+          {busy ? "Reading…" : "Extract"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
     </div>
   );
 }

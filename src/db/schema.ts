@@ -338,3 +338,14 @@ export type Trip = typeof trips.$inferSelect;
 export type Stop = typeof stops.$inferSelect;
 export type Journey = typeof journeys.$inferSelect;
 export type Car = typeof cars.$inferSelect;
+
+/** AI-generated practical notes per place (§5.7), shared across trips. Keyed by Google place ID or "ll:<lat>,<lng>". */
+export const placeNotes = pgTable("place_notes", {
+  placeKey: text("place_key").primaryKey(),
+  name: text("name").notNull(),
+  data: jsonb("data").notNull(),
+  model: text("model").notNull(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type PlaceNote = typeof placeNotes.$inferSelect;

@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
 import { DriveMode } from "@/components/tools/drive-mode";
-import { NearbyMarkers, RefuelMarkers, TrafficLayer } from "@/components/tools/tool-layers";
+import { AiDock } from "@/components/ai/ai-dock";
+import { AiPlaceMarkers, NearbyMarkers, RefuelMarkers, TrafficLayer } from "@/components/tools/tool-layers";
 import { ToolsPanel } from "@/components/tools/tools-panel";
 import { LiveFeed } from "@/components/live/live-feed";
 import { LiveMarkers, TrailLayer } from "@/components/live/live-layers";
@@ -127,6 +128,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         {ui.live && <LiveMarkers members={ui.live.members} />}
         <TrailLayer />
         <NearbyMarkers />
+        <AiPlaceMarkers />
         <TrafficLayer />
         {placeSel && <DroppedPin lat={placeSel.lat} lng={placeSel.lng} />}
         <CameraController bundle={bundle} />
@@ -262,6 +264,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       {user && <NoteComposer listenDraft />}
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
       <LiveFeed />
+      {user && bundle?.trip && !ui.driveMode && <AiDock user={user} />}
       {bundle?.trip && ui.driveMode && <DriveMode bundle={bundle} view={view} schedule={schedule} refuels={refuels} />}
       {user && <LocationSharer user={user} />}
     </div>

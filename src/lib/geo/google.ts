@@ -387,3 +387,23 @@ export async function searchAlong(kind: NearbyKind, encodedPolyline: string): Pr
     return (r.places ?? []).map(toNearby);
   });
 }
+
+/** Free-text place search ("best dal baati near Udaipur"), biased to a point. */
+export async function textSearch(query: string, bias?: LatLng, radiusM = 30_000): Promise<NearbyPlace[]> {
+  if (!hasGoogle()) return [];
+  const key = { q: query.trim().toLowerCase(), b: bias ? [round(bias.lat, 2), round(bias.lng, 2)] : null, r: radiusM };
+  return cached("text", key, DAY, "places.text", async () => {
+    const r = await gfetch<{ places?: SearchPlace[] }>("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      fieldMask: SEARCH_FIELDS,
+      body: JSON.stringify({
+        textQuery: query,
+        maxResultCount: 8,
+        languageCode: "en",
+        regionCode: "IN",
+        ...(bias ? { locationBias: { circle: { center: { latitude: bias.lat, longitude: bias.lng }, radius: Math.min(radiusM, 50_000) } } } : {}),
+      }),
+    });
+    return (r.places ?? []).map(toNearby);
+  });
+}

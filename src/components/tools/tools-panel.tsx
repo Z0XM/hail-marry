@@ -16,6 +16,7 @@ import { rangeKm, type RefuelPoint } from "@/lib/trip/fuel";
 import { fmtTime, type Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
+import { BulkNotes } from "@/components/ai/bulk-notes";
 import { currentPosition, searchAlongRoad, searchNear } from "./search";
 
 const KINDS: NearbyKind[] = ["fuel", "food", "washroom", "parking", "cafe", "atm", "hospital", "hotel", "police"];
@@ -173,6 +174,13 @@ export function ToolsPanel({ bundle, view, schedule, user, refuels }: { bundle: 
           </>
         )}
       </section>
+
+      {user && (
+        <section>
+          <Title icon={MapPin}>Place notes</Title>
+          <BulkNotes />
+        </section>
+      )}
 
       {dayLinks.length > 0 && (
         <section>
