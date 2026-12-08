@@ -1,0 +1,262 @@
+"use client";
+
+import { ArrowDown, ArrowUp, Lock, Plus, Route, Settings2, Sparkles, Unlock } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import type { PublicUser } from "@/lib/auth/session";
+import { formatDuration, formatKm } from "@/lib/format";
+import type { Detour, Plan, PlanLeg, StopDTO, TripBundle } from "@/lib/trip/types";
+import { cn } from "@/lib/utils";
+import { LEG_COLORS } from "@/components/map/layers";
+import { useUI } from "./store";
+import { useTripActions } from "./use-trip";
+
+export function StopsPanel({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+  const setSetupOpen = useUI((s) => s.setSetupOpen);
+  const crew = !!user;
+
+  if (!bundle.trip) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+        <Route className="size-6 text-primary" />
+        <div className="font-mono text-sm">No trip yet</div>
+        <p className="text-xs text-muted-foreground">
+          {crew ? "Set the start, main cities, end, departure time and car." : "The crew hasn’t published a trip yet."}
+        </p>
+        {crew && (
+          <Button size="sm" onClick={() => setSetupOpen(true)}>
+            <Settings2 /> Set up trip
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const byId = new Map(bundle.stops.map((s) => [s.id, s]));
+  const off = bundle.stops.filter((s) => s.kind !== "anchor" && !s.enabled);
+  const suggested = bundle.stops.filter((s) => s.kind !== "anchor" && s.enabled && s.state === "suggested");
+
+  return (
+    <div className="flex-1 space-y-1 overflow-y-auto p-2">
+      {plan?.ready ? (
+        plan.segments.map((seg) => (
+          <Segment
+            key={seg.index}
+            index={seg.index}
+            from={byId.get(seg.fromAnchorId)!}
+            to={seg.index === plan.segments.length - 1 ? byId.get(seg.toAnchorId)! : null}
+            stops={seg.stopIds.map((id) => byId.get(id)!).filter(Boolean)}
+            legs={seg.legs}
+            detours={plan.detours.filter((d) => d.segment === seg.index)}
+            byId={byId}
+            optimized={seg.optimized}
+            distance={seg.distanceMeters}
+            duration={seg.durationSec}
+            crew={crew}
+          />
+        ))
+      ) : (
+        <p className="p-3 text-xs text-muted-foreground">{plan?.reason ?? "Calculating route…"}</p>
+      )}
+
+      {suggested.length > 0 && (
+        <Group title="AI suggestions" icon={<Sparkles className="size-3 text-info" />}>
+          {suggested.map((s) => (
+            <StopRow key={s.id} stop={s} crew={crew} />
+          ))}
+        </Group>
+      )}
+      {off.length > 0 && (
+        <Group title={`Turned off · ${off.length}`}>
+          {off.map((s) => (
+            <StopRow key={s.id} stop={s} crew={crew} />
+          ))}
+        </Group>
+      )}
+    </div>
+  );
+}
+
+function Group({ title, icon, children }: { title: string; icon?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="pt-3">
+      <div className="hud-label flex items-center gap-1.5 px-2 pb-1">
+        {icon}
+        {title}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Segment({
+  index,
+  from,
+  to,
+  stops,
+  legs,
+  detours,
+  byId,
+  optimized,
+  distance,
+  duration,
+  crew,
+}: {
+  index: number;
+  from: StopDTO;
+  to: StopDTO | null;
+  stops: StopDTO[];
+  legs: PlanLeg[];
+  detours: Detour[];
+  byId: Map<number, StopDTO>;
+  optimized: boolean;
+  distance: number;
+  duration: number;
+  crew: boolean;
+}) {
+  const actions = useTripActions();
+  const locked = stops.some((s) => s.orderLocked);
+  const ids = stops.map((s) => s.id);
+  const color = LEG_COLORS[index % LEG_COLORS.length];
+
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...ids];
+    [next[i], next[i + dir]] = [next[i + dir], next[i]];
+    void actions.setOrder(index, next, ids);
+  };
+
+  return (
+    <div>
+      <AnchorRow stop={from} />
+      <div className="ml-[11px] border-l-2 pl-3" style={{ borderColor: color }}>
+        <div className="flex items-center justify-between py-1 font-mono text-[10px] text-muted-foreground">
+          <span>
+            LEG {index + 1} · {formatKm(distance)} · {formatDuration(duration)}
+          </span>
+          {stops.length > 1 && crew && (
+            <button
+              className="flex items-center gap-1 hover:text-foreground"
+              title={locked ? "Order pinned by you. Click to let the optimiser choose." : "Order chosen by the optimiser"}
+              onClick={() => locked && actions.setOrder(index, null, ids)}
+            >
+              {locked ? <Lock className="size-3" /> : <Unlock className="size-3" />}
+              {locked ? "pinned" : optimized ? "optimised" : "auto"}
+            </button>
+          )}
+        </div>
+        {stops.map((s, i) => (
+          <div key={s.id}>
+            <LegLine leg={legs[i]} />
+            <StopRow
+              stop={s}
+              crew={crew}
+              extra={
+                crew && stops.length > 1 ? (
+                  <div className="flex flex-col">
+                    <button disabled={i === 0} onClick={() => move(i, -1)} className="text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label="Move up">
+                      <ArrowUp className="size-3" />
+                    </button>
+                    <button disabled={i === stops.length - 1} onClick={() => move(i, 1)} className="text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label="Move down">
+                      <ArrowDown className="size-3" />
+                    </button>
+                  </div>
+                ) : null
+              }
+            />
+          </div>
+        ))}
+        <LegLine leg={legs[stops.length]} />
+        {detours.map((d) => {
+          const s = byId.get(d.stopId);
+          return s ? <StopRow key={s.id} stop={s} crew={crew} detour={d} /> : null;
+        })}
+      </div>
+      {to && <AnchorRow stop={to} />}
+    </div>
+  );
+}
+
+function LegLine({ leg }: { leg: PlanLeg | undefined }) {
+  if (!leg) return null;
+  return (
+    <div className="py-0.5 pl-1 font-mono text-[10px] text-muted-foreground/70">
+      ↓ {formatKm(leg.distanceMeters)} · {formatDuration(leg.durationSec)}
+    </div>
+  );
+}
+
+function AnchorRow({ stop }: { stop: StopDTO }) {
+  const select = useUI((s) => s.select);
+  const flyTo = useUI((s) => s.flyTo);
+  return (
+    <button
+      className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-muted/50"
+      onClick={() => {
+        select({ kind: "stop", stopId: stop.id });
+        flyTo({ lat: stop.lat, lng: stop.lng, zoom: 11 });
+      }}
+    >
+      <span className="grid size-6 place-items-center">
+        <span className="size-3.5 rotate-45 bg-primary shadow-[0_0_10px_#FF6A00]" />
+      </span>
+      <span className="flex-1 truncate text-sm font-semibold">{stop.name}</span>
+      {stop.dwellMin > 0 && <span className="font-mono text-[11px] text-muted-foreground">{formatDuration(stop.dwellMin * 60)}</span>}
+    </button>
+  );
+}
+
+function StopRow({ stop, crew, detour, extra }: { stop: StopDTO; crew: boolean; detour?: Detour; extra?: React.ReactNode }) {
+  const actions = useTripActions();
+  const select = useUI((s) => s.select);
+  const flyTo = useUI((s) => s.flyTo);
+  const selected = useUI((s) => s.selection?.kind === "stop" && s.selection.stopId === stop.id);
+  const secondary = stop.priority === "secondary";
+
+  return (
+    <div
+      className={cn(
+        "group flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-muted/50",
+        selected && "bg-accent/60",
+        !stop.enabled && "opacity-60",
+      )}
+    >
+      {extra}
+      <button
+        className="min-w-0 flex-1 text-left"
+        onClick={() => {
+          select({ kind: "stop", stopId: stop.id });
+          flyTo({ lat: stop.lat, lng: stop.lng, zoom: 12 });
+        }}
+      >
+        <div className={cn("truncate text-sm", secondary && "text-[#FFC27A]", !stop.enabled && "line-through")}>{stop.name}</div>
+        <div className="font-mono text-[10px] text-muted-foreground">
+          {detour ? (
+            <>
+              optional · +{formatKm(detour.extraMeters)} · +{formatDuration(detour.extraSec)}
+            </>
+          ) : (
+            <>{formatDuration(stop.dwellMin * 60)} stay</>
+          )}
+        </div>
+      </button>
+      {crew && detour && (
+        <Button size="xs" variant="outline" onClick={() => actions.updateStop(stop.id, { priority: "primary" }, `Added ${stop.name} to the route`)}>
+          <Plus /> Add
+        </Button>
+      )}
+      {crew && stop.state === "suggested" && (
+        <Button size="xs" variant="outline" onClick={() => actions.updateStop(stop.id, { state: "accepted" }, `Accepted ${stop.name}`)}>
+          Accept
+        </Button>
+      )}
+      {crew && (
+        <Switch
+          size="sm"
+          checked={stop.enabled}
+          onCheckedChange={(v) => actions.updateStop(stop.id, { enabled: v }, `${v ? "Turned on" : "Turned off"} ${stop.name}`)}
+          aria-label="Include in trip"
+        />
+      )}
+    </div>
+  );
+}

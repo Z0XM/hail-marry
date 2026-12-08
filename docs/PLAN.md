@@ -4,7 +4,7 @@ A self-hosted, map-first web app to plan, run and live-track a road trip (first 
 
 - **URL:** https://trip.z0xm.com
 - **Hosting:** Hostinger VM (4 GB RAM), deployed with Dokploy
-- **Status:** Plan approved (incl. all §6 extras, except voice input). Building Phase 1.
+- **Status:** Phase 1 and Phase 2 built and deployed. Next: Phase 3 (timing & bookings).
 
 ---
 

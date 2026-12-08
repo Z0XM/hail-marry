@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/shell/logo";
 import { getCurrentUser } from "@/lib/auth/session";
+import { RegionPanel, UsagePanel } from "./settings-panel";
 import { UsersPanel } from "./users-panel";
 
 export default async function AdminPage() {
@@ -22,6 +23,8 @@ export default async function AdminPage() {
       </header>
       <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
         <UsersPanel currentUserId={user.id} />
+        <RegionPanel />
+        <UsagePanel />
       </div>
     </main>
   );

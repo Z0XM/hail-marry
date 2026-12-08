@@ -98,6 +98,8 @@ export const stops = pgTable(
     order: integer("order").notNull().default(0),
     /** User pinned the order manually; optimiser must not move it. */
     orderLocked: boolean("order_locked").notNull().default(false),
+    /** Force this stop into the leg after anchor #segment (0-based). null = auto. */
+    segment: integer("segment"),
     dwellMin: integer("dwell_min").notNull().default(30),
     fixedDepartAt: ts("fixed_depart_at"),
     overnight: boolean("overnight").notNull().default(false),
@@ -190,7 +192,39 @@ export const aiUsage = pgTable(
   (t) => [uniqueIndex("ai_usage_user_day_model").on(t.userId, t.day, t.model)],
 );
 
+export const noteTargetEnum = pgEnum("note_target", ["stop", "place", "point", "day", "trip"]);
+export const visibilityEnum = pgEnum("visibility", ["private", "crew", "public"]);
+
+/** Notes written by crew members on stops, places, map points, days or the whole trip. */
+export const userNotes = pgTable(
+  "user_notes",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    authorId: integer("author_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    target: noteTargetEnum("target").notNull(),
+    /** Kept (set null) if the stop is deleted — the note survives as a point note via lat/lng. */
+    stopId: integer("stop_id").references(() => stops.id, { onDelete: "set null" }),
+    placeId: text("place_id"),
+    placeName: text("place_name"),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    day: integer("day"),
+    body: text("body").notNull(),
+    visibility: visibilityEnum("visibility").notNull().default("crew"),
+    pinned: boolean("pinned").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("user_notes_trip_idx").on(t.tripId)],
+);
+
 export type User = typeof users.$inferSelect;
+export type UserNote = typeof userNotes.$inferSelect;
 export type Trip = typeof trips.$inferSelect;
 export type Stop = typeof stops.$inferSelect;
 export type Car = typeof cars.$inferSelect;

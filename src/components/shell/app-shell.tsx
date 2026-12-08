@@ -1,69 +1,217 @@
 "use client";
 
-import { CalendarClock, Fuel, MapPinned, Route, Timer } from "lucide-react";
+import type { MapMouseEvent } from "@vis.gl/react-google-maps";
+import { Command, List, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
 import { Logo } from "@/components/shell/logo";
 import { UserMenu } from "@/components/shell/user-menu";
+import { CommandPalette } from "@/components/trip/command-palette";
+import { LogPanel } from "@/components/trip/log-panel";
+import { Metrics } from "@/components/trip/metrics";
+import { NoteComposer } from "@/components/trip/note-composer";
+import { NotesPanel } from "@/components/trip/notes-panel";
+import { PlaceSearch, resolveCoords, type PickResult } from "@/components/trip/place-search";
+import { SelectionCard } from "@/components/trip/selection-card";
+import { SetupDialog } from "@/components/trip/setup-dialog";
+import { StopsPanel } from "@/components/trip/stops-panel";
+import { useUI } from "@/components/trip/store";
+import { usePlan, useTrip, useTripActions } from "@/components/trip/use-trip";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { PublicUser } from "@/lib/auth/session";
+import { api } from "@/lib/fetcher";
+import type { Plan, TripBundle } from "@/lib/trip/types";
+import { cn } from "@/lib/utils";
 
 export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsConfig }) {
+  const { data: bundle } = useTrip();
+  const { data: plan, isFetching: planFetching } = usePlan(bundle);
+  const ui = useUI();
+  const actions = useTripActions();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearch = useCallback(() => searchRef.current?.focus(), []);
+
+  const showPick = useCallback(
+    ({ place, allowed }: PickResult) => {
+      ui.select({ kind: "place", place, allowed });
+      ui.flyTo({ lat: place.lat, lng: place.lng, zoom: 13 });
+    },
+    [ui],
+  );
+
+  // Crew can click anywhere (or on a Google POI) to inspect/add it.
+  const onMapClick = useCallback(
+    async (e: MapMouseEvent) => {
+      const ll = e.detail.latLng;
+      if (!ll) return;
+      if (e.detail.placeId) e.stop(); // suppress Google's own info window
+      if (!user) return;
+      const loadingPlace = { placeId: null, name: "…", address: null, lat: ll.lat, lng: ll.lng, state: null };
+      ui.select({ kind: "place", place: loadingPlace, allowed: true, loading: true });
+      try {
+        const r = e.detail.placeId
+          ? await api<PickResult>(`/api/geo/place/${encodeURIComponent(e.detail.placeId)}`)
+          : await resolveCoords(ll.lat, ll.lng);
+        ui.select({ kind: "place", place: r.place, allowed: r.allowed });
+      } catch (err) {
+        ui.select(null);
+        toast.error((err as Error).message);
+      }
+    },
+    [user, ui],
+  );
+
+  // Keyboard: Ctrl/⌘K palette, "/" search, Ctrl+Z / Ctrl+Shift+Z undo/redo, Esc closes the card.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]");
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        ui.setPaletteOpen(!ui.paletteOpen);
+      } else if (typing) return;
+      else if (e.key === "/" && user) {
+        e.preventDefault();
+        focusSearch();
+      } else if (mod && e.key.toLowerCase() === "z" && user && bundle?.trip) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (bundle.canRedo) actions.redo();
+        } else if (bundle.canUndo) actions.undo();
+      } else if (e.key === "Escape") ui.select(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ui, user, bundle, actions, focusSearch]);
+
+  const placeSel = ui.selection?.kind === "place" ? ui.selection.place : null;
+
   return (
     <div className="relative h-full w-full">
-      <TripMap config={maps} />
+      <TripMap config={maps} region={bundle?.region} onClick={onMapClick}>
+        {bundle && (
+          <>
+            <RouteLayer plan={plan} />
+            <StopMarkers bundle={bundle} plan={plan} />
+            <NoteMarkers notes={bundle.notes} />
+          </>
+        )}
+        {placeSel && <DroppedPin lat={placeSel.lat} lng={placeSel.lng} />}
+        <CameraController bundle={bundle} />
+      </TripMap>
 
-      {/* Top bar / mission header */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-3 p-3">
-        <div className="hud pointer-events-auto flex h-11 items-center gap-4 px-3">
+      {/* Top bar */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
+        <div className="hud pointer-events-auto flex h-11 shrink-0 items-center gap-3 px-3">
           <Logo />
-          <span className="hidden h-5 w-px bg-border sm:block" />
-          <div className="hidden items-center gap-2 sm:flex">
-            <span className="hud-label">mission</span>
-            <span className="font-mono text-xs text-muted-foreground">no trip set up yet</span>
-          </div>
+          {bundle?.trip && (
+            <>
+              <span className="hidden h-5 w-px bg-border lg:block" />
+              <span className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground lg:block" title={bundle.trip.name}>
+                {bundle.trip.name}
+              </span>
+            </>
+          )}
         </div>
-        <div className="hud pointer-events-auto flex h-11 items-center gap-2 px-2">
-          <UserMenu user={user} />
+        {user && bundle?.trip && (
+          <div className="hud pointer-events-auto hidden h-11 w-full max-w-sm items-center px-1.5 sm:flex">
+            <PlaceSearch inputRef={searchRef} onPick={showPick} placeholder="Search a place to add   ( / )" className="w-full" />
+          </div>
+        )}
+        <div className="ml-auto flex gap-2">
+          {user && bundle?.trip && (
+            <div className="hud pointer-events-auto hidden h-11 items-center gap-0.5 px-1.5 md:flex">
+              <Button size="icon-sm" variant="ghost" disabled={!bundle.canUndo} onClick={actions.undo} title="Undo (Ctrl+Z)">
+                <Undo2 />
+              </Button>
+              <Button size="icon-sm" variant="ghost" disabled={!bundle.canRedo} onClick={actions.redo} title="Redo (Ctrl+Shift+Z)">
+                <Redo2 />
+              </Button>
+              <Button size="icon-sm" variant="ghost" onClick={() => ui.setSetupOpen(true)} title="Trip setup">
+                <Settings2 />
+              </Button>
+            </div>
+          )}
+          <div className="hud pointer-events-auto flex h-11 items-center gap-1 px-1.5">
+            <Button size="icon-sm" variant="ghost" onClick={() => ui.setPaletteOpen(true)} title="Command palette (Ctrl+K)">
+              <Command />
+            </Button>
+            <UserMenu user={user} />
+          </div>
         </div>
       </header>
 
-      {/* Left panel: stops & timeline (Phase 2/3) */}
-      <aside className="hud absolute bottom-24 left-3 top-[4.25rem] z-10 hidden w-80 flex-col md:flex">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <span className="hud-label">stops</span>
-          <MapPinned className="size-4 text-primary" />
-        </div>
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <Route className="size-6 text-primary" />
-          <div className="font-mono text-sm">Waiting for a route</div>
-          <p className="text-xs text-muted-foreground">
-            {user
-              ? "Trip setup (start, cities, end, departure, car) arrives in the next build."
-              : "The crew hasn’t published a trip yet."}
-          </p>
-        </div>
+      {/* Side panel (desktop) */}
+      <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
+        {bundle && <Panel bundle={bundle} plan={plan} user={user} />}
       </aside>
 
-      {/* Metrics strip */}
-      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-3">
-        <div className="hud pointer-events-auto grid grid-cols-2 gap-x-6 gap-y-2 px-5 py-3 sm:grid-cols-4">
-          <Metric icon={<Route className="size-3.5" />} label="distance" value="— km" />
-          <Metric icon={<Timer className="size-3.5" />} label="drive time" value="—" />
-          <Metric icon={<CalendarClock className="size-3.5" />} label="days" value="—" />
-          <Metric icon={<Fuel className="size-3.5" />} label="fuel" value="₹ —" />
-        </div>
+      {/* Side panel (mobile) */}
+      <Sheet open={ui.mobilePanelOpen} onOpenChange={ui.setMobilePanelOpen}>
+        <SheetContent side="bottom" className="h-[75vh] p-0">
+          <SheetHeader className="sr-only">
+            <SheetTitle>Trip</SheetTitle>
+          </SheetHeader>
+          {user && bundle?.trip && (
+            <div className="border-b border-border p-2 pr-12">
+              <PlaceSearch
+                onPick={(r) => {
+                  ui.setMobilePanelOpen(false);
+                  showPick(r);
+                }}
+              />
+            </div>
+          )}
+          {bundle && <Panel bundle={bundle} plan={plan} user={user} />}
+        </SheetContent>
+      </Sheet>
+
+      {/* Bottom: metrics + mobile panel button */}
+      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-center gap-2 p-3">
+        <Button className="pointer-events-auto h-11 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
+          <List /> Trip
+        </Button>
+        {bundle?.trip && <Metrics plan={plan} fetching={planFetching} />}
       </footer>
+
+      {bundle && <SelectionCard bundle={bundle} plan={plan} user={user} />}
+      {bundle && user && <SetupDialog bundle={bundle} />}
+      {user && <NoteComposer listenDraft />}
+      <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
     </div>
   );
 }
 
-function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function Panel({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+  const panel = useUI((s) => s.panel);
+  const setPanel = useUI((s) => s.setPanel);
+  const tabs = [
+    { id: "stops", label: "Stops", icon: List },
+    { id: "notes", label: `Notes${bundle.notes.length ? ` · ${bundle.notes.length}` : ""}`, icon: StickyNote },
+    ...(user ? [{ id: "log", label: "Log", icon: ScrollText }] : []),
+  ] as const;
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-primary">{icon}</span>
-      <div>
-        <div className="hud-label leading-none">{label}</div>
-        <div className="tabular font-mono text-sm">{value}</div>
+    <>
+      <div className="flex border-b border-border">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setPanel(t.id as "stops" | "notes" | "log")}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-1.5 border-b-2 py-2.5 font-mono text-[11px] uppercase tracking-wider",
+              panel === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <t.icon className="size-3.5" /> {t.label}
+          </button>
+        ))}
       </div>
-    </div>
+      {panel === "stops" && <StopsPanel bundle={bundle} plan={plan} user={user} />}
+      {panel === "notes" && <NotesPanel bundle={bundle} user={user} />}
+      {panel === "log" && user && <LogPanel bundle={bundle} />}
+    </>
   );
 }

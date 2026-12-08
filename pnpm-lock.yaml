@@ -72,6 +72,9 @@ importers:
       '@tailwindcss/turbopack':
         specifier: 4.3.3
         version: 4.3.3
+      '@types/google.maps':
+        specifier: ^3.67.1
+        version: 3.67.1
       '@types/node':
         specifier: ^20
         version: 20.19.43

@@ -1,0 +1,353 @@
+"use client";
+
+import { ExternalLink, Loader2, MapPin, Plus, StickyNote, Trash2, TriangleAlert, X } from "lucide-react";
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import type { PublicUser } from "@/lib/auth/session";
+import { formatDuration, formatKm } from "@/lib/format";
+import type { NoteDTO, Plan, StopDTO, StopKind, TripBundle } from "@/lib/trip/types";
+import { cn } from "@/lib/utils";
+import { NoteComposer } from "./note-composer";
+import { NoteItem } from "./note-item";
+import { useUI } from "./store";
+import { useTripActions } from "./use-trip";
+
+export const KIND_LABEL: Record<StopKind, string> = {
+  anchor: "Main stop",
+  visit: "Visit",
+  hotel: "Hotel / stay",
+  meal: "Meal",
+  fuel: "Fuel",
+  rest: "Rest / break",
+  custom: "Other",
+};
+
+const mapsLink = (lat: number, lng: number, placeId?: string | null) =>
+  `https://www.google.com/maps/search/?api=1&query=${lat},${lng}${placeId ? `&query_place_id=${placeId}` : ""}`;
+
+export function SelectionCard({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+  const selection = useUI((s) => s.selection);
+  const select = useUI((s) => s.select);
+  const [editing, setEditing] = useState<NoteDTO | null>(null);
+  if (!selection) return null;
+
+  let content: React.ReactNode = null;
+  if (selection.kind === "place") content = <PlaceView sel={selection} user={user} hasTrip={!!bundle.trip} />;
+  if (selection.kind === "stop") {
+    const stop = bundle.stops.find((s) => s.id === selection.stopId);
+    if (stop) content = <StopView stop={stop} bundle={bundle} plan={plan} user={user} onEditNote={setEditing} />;
+  }
+  if (selection.kind === "note") {
+    const note = bundle.notes.find((n) => n.id === selection.noteId);
+    if (note)
+      content = (
+        <div className="space-y-2">
+          <Header title={note.placeName ?? (note.target === "trip" ? "Trip note" : `Day ${note.day}`)} sub="Crew note" />
+          <NoteItem note={note} user={user} onEdit={setEditing} />
+        </div>
+      );
+  }
+  if (!content) return null;
+
+  return (
+    <div className="hud absolute inset-x-2 bottom-2 z-20 max-h-[60vh] overflow-y-auto p-4 md:inset-x-auto md:bottom-24 md:right-3 md:w-96">
+      <button className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:text-foreground" onClick={() => select(null)} aria-label="Close">
+        <X className="size-4" />
+      </button>
+      {content}
+      <NoteComposer editing={editing} onDone={() => setEditing(null)} />
+    </div>
+  );
+}
+
+function Header({ title, sub, badge }: { title: string; sub?: string | null; badge?: React.ReactNode }) {
+  return (
+    <div className="pr-6">
+      <div className="flex items-center gap-2">
+        <h3 className="font-medium leading-tight">{title}</h3>
+        {badge}
+      </div>
+      {sub && <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>}
+    </div>
+  );
+}
+
+function PlaceView({
+  sel,
+  user,
+  hasTrip,
+}: {
+  sel: Extract<NonNullable<ReturnType<typeof useUI.getState>["selection"]>, { kind: "place" }>;
+  user: PublicUser | null;
+  hasTrip: boolean;
+}) {
+  const actions = useTripActions();
+  const select = useUI((s) => s.select);
+  const setNoteDraft = useUI((s) => s.setNoteDraft);
+  const [busy, setBusy] = useState(false);
+  const { place, allowed, loading } = sel;
+
+  const add = async (priority: "primary" | "secondary") => {
+    setBusy(true);
+    try {
+      const r = await actions.addStop(place, { priority });
+      select({ kind: "stop", stopId: r.stop.id });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Header
+        title={loading ? "Looking up…" : place.name}
+        sub={place.address}
+        badge={place.state ? <Badge variant="outline" className="font-mono text-[10px]">{place.state}</Badge> : null}
+      />
+      {loading && <Loader2 className="size-4 animate-spin text-primary" />}
+      {!loading && !allowed && (
+        <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> Outside the trip region. Change states in Admin → Settings.
+        </div>
+      )}
+      {!loading && user && hasTrip && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={!allowed || busy} onClick={() => add("primary")}>
+            <Plus /> Add stop
+          </Button>
+          <Button size="sm" variant="outline" disabled={!allowed || busy} onClick={() => add("secondary")}>
+            <Plus /> Add as optional
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              setNoteDraft({
+                target: place.placeId ? "place" : "point",
+                placeId: place.placeId,
+                placeName: place.name,
+                lat: place.lat,
+                lng: place.lng,
+                label: place.name,
+              })
+            }
+          >
+            <StickyNote /> Note
+          </Button>
+        </div>
+      )}
+      {!loading && user && !hasTrip && <p className="text-xs text-muted-foreground">Set up the trip first to add stops.</p>}
+      <a href={mapsLink(place.lat, place.lng, place.placeId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary">
+        <ExternalLink className="size-3" /> Open in Google Maps
+      </a>
+    </div>
+  );
+}
+
+const DWELL_CHIPS = [15, 30, 60, 120, 240];
+
+function StopView({
+  stop,
+  bundle,
+  plan,
+  user,
+  onEditNote,
+}: {
+  stop: StopDTO;
+  bundle: TripBundle;
+  plan: Plan | null | undefined;
+  user: PublicUser | null;
+  onEditNote: (n: NoteDTO) => void;
+}) {
+  const actions = useTripActions();
+  const select = useUI((s) => s.select);
+  const setNoteDraft = useUI((s) => s.setNoteDraft);
+  const anchors = bundle.stops.filter((s) => s.kind === "anchor");
+  const isAnchor = stop.kind === "anchor";
+  const detour = plan?.detours.find((d) => d.stopId === stop.id);
+  const seg = plan?.segments.find((sg) => sg.stopIds.includes(stop.id) || sg.fromAnchorId === stop.id || sg.toAnchorId === stop.id);
+  const legIn = plan?.segments.flatMap((s) => s.legs).find((l) => l.toId === stop.id);
+  const notes = bundle.notes.filter((n) => n.stopId === stop.id || (stop.placeId && n.placeId === stop.placeId));
+  const crew = !!user;
+  const position = plan?.sequence.indexOf(stop.id);
+
+  return (
+    <div className="space-y-3">
+      <Header
+        title={stop.name}
+        sub={stop.address}
+        badge={
+          <Badge variant="outline" className={cn("font-mono text-[10px]", isAnchor && "border-primary/50 text-primary")}>
+            {KIND_LABEL[stop.kind]}
+          </Badge>
+        }
+      />
+
+      <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+        <Stat label="status" value={!stop.enabled ? "off" : stop.priority === "secondary" ? "optional" : position != null && position >= 0 ? `#${position}` : "on"} />
+        <Stat label="stay" value={formatDuration(stop.dwellMin * 60)} />
+        {detour ? (
+          <Stat label="detour" value={`+${formatKm(detour.extraMeters)}`} sub={`+${formatDuration(detour.extraSec)}`} />
+        ) : legIn ? (
+          <Stat label="from prev" value={formatKm(legIn.distanceMeters)} sub={formatDuration(legIn.durationSec)} />
+        ) : (
+          <Stat label="leg" value={seg ? `${seg.index + 1}` : "—"} />
+        )}
+      </div>
+
+      {crew && (
+        <div className="space-y-3 rounded-md border border-border p-3">
+          {!isAnchor && (
+            <div className="flex items-center justify-between">
+              <span className="text-sm">Part of the trip</span>
+              <Switch
+                checked={stop.enabled}
+                onCheckedChange={(v) => actions.updateStop(stop.id, { enabled: v }, `${v ? "Turned on" : "Turned off"} ${stop.name}`)}
+              />
+            </div>
+          )}
+          {!isAnchor && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm">Priority</span>
+              <div className="flex rounded-md border border-border p-0.5">
+                {(["primary", "secondary"] as const).map((p) => (
+                  <button
+                    key={p}
+                    className={cn(
+                      "rounded px-2 py-0.5 text-xs capitalize",
+                      stop.priority === p ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => stop.priority !== p && actions.updateStop(stop.id, { priority: p }, `Made ${stop.name} ${p === "primary" ? "a main stop" : "optional"}`)}
+                  >
+                    {p === "primary" ? "Main" : "Optional"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <span className="text-sm">Time here</span>
+            <div className="flex flex-wrap gap-1">
+              {DWELL_CHIPS.map((m) => (
+                <button
+                  key={m}
+                  onClick={() => actions.updateStop(stop.id, { dwellMin: m }, `${stop.name}: ${formatDuration(m * 60)} stay`)}
+                  className={cn(
+                    "rounded border px-2 py-0.5 font-mono text-xs",
+                    stop.dwellMin === m ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {formatDuration(m * 60)}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={0}
+                max={4320}
+                defaultValue={stop.dwellMin}
+                key={stop.dwellMin}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v !== stop.dwellMin) actions.updateStop(stop.id, { dwellMin: Math.round(v) }, `${stop.name}: ${v} min stay`);
+                }}
+                className="h-6 w-16 rounded border border-border bg-transparent px-1.5 font-mono text-xs"
+                aria-label="Minutes"
+              />
+              <span className="self-center text-[11px] text-muted-foreground">min</span>
+            </div>
+          </div>
+          {!isAnchor && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="hud-label">type</span>
+                <select
+                  value={stop.kind}
+                  onChange={(e) => actions.updateStop(stop.id, { kind: e.target.value as StopKind })}
+                  className="h-7 w-full rounded border border-border bg-background px-1.5 text-xs"
+                >
+                  {(Object.keys(KIND_LABEL) as StopKind[])
+                    .filter((k) => k !== "anchor")
+                    .map((k) => (
+                      <option key={k} value={k}>
+                        {KIND_LABEL[k]}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {anchors.length > 2 && (
+                <label className="space-y-1">
+                  <span className="hud-label">leg</span>
+                  <select
+                    value={stop.segment ?? ""}
+                    onChange={(e) =>
+                      actions.updateStop(stop.id, { segment: e.target.value === "" ? null : Number(e.target.value) }, `Moved ${stop.name} to another leg`)
+                    }
+                    className="h-7 w-full rounded border border-border bg-background px-1.5 text-xs"
+                  >
+                    <option value="">Auto</option>
+                    {anchors.slice(0, -1).map((a, k) => (
+                      <option key={a.id} value={k}>
+                        {a.name} → {anchors[k + 1].name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="hud-label">crew notes</span>
+          {crew && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                setNoteDraft({ target: "stop", stopId: stop.id, placeId: stop.placeId, placeName: stop.name, lat: stop.lat, lng: stop.lng, label: stop.name })
+              }
+            >
+              <Plus /> Note
+            </Button>
+          )}
+        </div>
+        {notes.length === 0 && <p className="text-xs text-muted-foreground">No notes yet.</p>}
+        {notes.map((n) => (
+          <NoteItem key={n.id} note={n} user={user} onEdit={onEditNote} compact />
+        ))}
+      </div>
+
+      <div className="flex items-center justify-between pt-1">
+        <a href={mapsLink(stop.lat, stop.lng, stop.placeId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary">
+          <MapPin className="size-3" /> Open in Google Maps
+        </a>
+        {crew && !isAnchor && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={async () => {
+              await actions.deleteStop(stop);
+              select(null);
+            }}
+          >
+            <Trash2 className="text-destructive" /> Remove
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="rounded-md border border-border bg-background/40 px-2 py-1.5">
+      <div className="hud-label leading-none">{label}</div>
+      <div className="tabular mt-1 text-sm">{value}</div>
+      {sub && <div className="tabular text-[11px] text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
