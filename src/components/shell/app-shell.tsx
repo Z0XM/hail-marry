@@ -1,11 +1,16 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { CalendarClock, CalendarCheck, CalendarRange, Command, IndianRupee, List, Map as MapIcon, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { CalendarClock, CalendarCheck, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
+import { LiveFeed } from "@/components/live/live-feed";
+import { LiveMarkers, TrailLayer } from "@/components/live/live-layers";
+import { LivePanel } from "@/components/live/live-panel";
+import { LocationSharer } from "@/components/live/location-sharer";
+import { MissionBar } from "@/components/live/mission-bar";
 import { Logo } from "@/components/shell/logo";
 import { UserMenu } from "@/components/shell/user-menu";
 import { BookingDialog } from "@/components/trip/booking-dialog";
@@ -24,6 +29,7 @@ import { SelectionCard } from "@/components/trip/selection-card";
 import { SetupDialog } from "@/components/trip/setup-dialog";
 import { StopsPanel } from "@/components/trip/stops-panel";
 import { useUI, type Panel as PanelId } from "@/components/trip/store";
+import { useIsMobile } from "@/components/trip/use-mobile";
 import { useCosts, usePlan, useSchedule, useTrip, useTripActions, useViewData, type ViewData } from "@/components/trip/use-trip";
 import { ViewToggle } from "@/components/trip/view-toggle";
 import { Button } from "@/components/ui/button";
@@ -112,12 +118,14 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             <NoteMarkers notes={bundle.notes} />
           </>
         )}
+        {ui.live && <LiveMarkers members={ui.live.members} />}
+        <TrailLayer />
         {placeSel && <DroppedPin lat={placeSel.lat} lng={placeSel.lng} />}
         <CameraController bundle={bundle} />
       </TripMap>
 
       {ui.mode === "itinerary" && bundle && (
-        <div className="grid-bg absolute inset-0 z-[5] overflow-y-auto bg-background pt-[4.25rem] md:pl-[21rem]">
+        <div className="grid-bg absolute inset-0 z-[5] overflow-y-auto bg-background pt-[7.25rem] md:pl-[21rem]">
           <ItineraryView bundle={bundle} view={view} schedule={schedule} />
         </div>
       )}
@@ -166,13 +174,20 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             </div>
           )}
           <div className="hud pointer-events-auto flex h-11 items-center gap-1 px-1.5">
-            <Button size="icon-sm" variant="ghost" onClick={() => ui.setPaletteOpen(true)} title="Command palette (Ctrl+K)">
+            <Button size="icon-sm" variant="ghost" className="hidden md:inline-flex" onClick={() => ui.setPaletteOpen(true)} title="Command palette (Ctrl+K)">
               <Command />
             </Button>
             <UserMenu user={user} />
           </div>
         </div>
       </header>
+
+      {/* Mission bar: progress, next stop, who's where */}
+      {bundle?.trip && (
+        <div className="pointer-events-none absolute inset-x-3 top-[4.25rem] z-10 flex justify-center md:left-[21.5rem]">
+          <MissionBar bundle={bundle} view={view} schedule={schedule} />
+        </div>
+      )}
 
       {/* Side panel (desktop) */}
       <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
@@ -192,10 +207,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
                   ui.setMobilePanelOpen(false);
                   showPick(r);
                 }}
-                onList={(l) => {
-                  ui.setMobilePanelOpen(false);
-                  setList(l);
-                }}
+
               />
             </div>
           )}
@@ -210,9 +222,23 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
       {/* Bottom: metrics + mobile panel button */}
       <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-center gap-2 p-3">
-        <Button className="pointer-events-auto h-11 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
+        <Button className="pointer-events-auto h-12 px-4 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
           <List /> Trip
         </Button>
+        {ui.live?.members.some((m) => m.lat != null) && (
+          <Button
+            variant="outline"
+            className="hud pointer-events-auto h-12 w-12 md:hidden"
+            aria-label="Show the crew"
+            onClick={() => {
+              const pts = ui.live!.members.filter((m) => m.lat != null).map((m) => ({ lat: m.lat!, lng: m.lng! }));
+              ui.setMode("map");
+              ui.flyTo(pts.length === 1 ? { ...pts[0], zoom: 13 } : { fit: pts });
+            }}
+          >
+            <LocateFixed />
+          </Button>
+        )}
         {bundle?.trip && <Metrics view={view} schedule={schedule} fetching={planFetching} />}
       </footer>
 
@@ -222,6 +248,8 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       {bundle && user && <SetupDialog bundle={bundle} />}
       {user && <NoteComposer listenDraft />}
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
+      <LiveFeed />
+      {user && <LocationSharer user={user} />}
     </div>
   );
 }
@@ -241,14 +269,17 @@ function Panel({
 }) {
   const panel = useUI((s) => s.panel);
   const setPanel = useUI((s) => s.setPanel);
+  const mobile = useIsMobile();
+  const liveCount = useUI((s) => s.live?.members.filter((m) => m.lat != null && m.status !== "offline").length ?? 0);
   const errors = schedule.conflicts.filter((c) => c.level === "error").length;
   const tabs: { id: PanelId; label: string; icon: typeof List; badge?: number }[] = [
+    { id: "live", label: liveCount ? `Live ${liveCount}` : "Live", icon: Radio },
     { id: "stops", label: "Stops", icon: List },
     { id: "plan", label: "Plan", icon: CalendarClock, badge: errors },
     { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: undefined },
-    ...(user ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
+    ...(user && !mobile ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
     { id: "notes", label: "Notes", icon: StickyNote, badge: undefined },
-    ...(user ? [{ id: "log" as const, label: "Log", icon: ScrollText }] : []),
+    ...(user && !mobile ? [{ id: "log" as const, label: "Log", icon: ScrollText }] : []),
   ];
   const current = tabs.some((t) => t.id === panel) ? panel : "stops";
   return (
@@ -259,7 +290,7 @@ function Panel({
             key={t.id}
             onClick={() => setPanel(t.id)}
             className={cn(
-              "relative flex flex-1 flex-col items-center justify-center gap-0.5 border-b-2 py-1.5 font-mono text-[9px] uppercase tracking-wider",
+              "relative flex flex-1 flex-col items-center justify-center gap-0.5 border-b-2 py-1.5 font-mono text-[9px] uppercase tracking-wider max-md:min-h-12 max-md:text-[10px]",
               current === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
@@ -268,6 +299,7 @@ function Panel({
           </button>
         ))}
       </div>
+      {current === "live" && <LivePanel user={user} />}
       {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
       {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
       {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}

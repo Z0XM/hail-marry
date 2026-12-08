@@ -9,6 +9,7 @@ import type { BookingDTO, BookingType, TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 import { BOOKING_TYPES, PAYMENT } from "./booking-dialog";
 import { useUI } from "./store";
+import { useIsMobile } from "./use-mobile";
 
 export const BOOKING_ICON: Record<BookingType, LucideIcon> = {
   hotel: BedDouble,
@@ -33,7 +34,8 @@ export function BookingsPanel({ bundle, user }: { bundle: TripBundle; user: Publ
   const setDraft = useUI((s) => s.setBookingDraft);
   const select = useUI((s) => s.select);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
-  const crew = !!user;
+  const mobile = useIsMobile();
+  const crew = !!user && !mobile; // phones read bookings; editing happens on a laptop
   const onTrip = bundle.travellers.filter((t) => t.onTrip).length;
   const total = bundle.bookings.reduce((t, b) => t + bookingTotal(b, b.guests?.length ?? onTrip), 0);
   const paid = bundle.bookings.reduce((t, b) => t + (b.paymentStatus === "paid" ? bookingTotal(b, b.guests?.length ?? onTrip) : b.paymentStatus === "partial" ? (b.paidAmount ?? 0) : 0), 0);

@@ -1,6 +1,6 @@
 "use client";
 
-import { CloudFog, ExternalLink, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
+import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,10 +10,15 @@ import { formatDuration, formatKm, fromLocalInput, toLocalInput } from "@/lib/fo
 import { buildSchedule, etaAlong, fmtDate, fmtDateTime, fmtTime, planWithDetour, type Schedule } from "@/lib/trip/schedule";
 import type { NoteDTO, StopDTO, StopKind, TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
+import { initials } from "@/components/live/live-layers";
+import { drift, STATUS_LABEL } from "@/components/live/mission-bar";
+import { computeProgress } from "@/lib/live/progress";
+import { timeAgo } from "@/lib/format";
 import { BOOKING_ICON, bookingWhen } from "./bookings-panel";
 import { NoteComposer } from "./note-composer";
 import { NoteItem } from "./note-item";
 import { useUI } from "./store";
+import { useIsMobile } from "./use-mobile";
 import { JOURNEY_COLORS, useTripActions } from "./use-trip";
 
 export const KIND_LABEL: Record<StopKind, string> = {
@@ -51,6 +56,7 @@ export function SelectionCard({
     const stop = bundle.stops.find((s) => s.id === selection.stopId);
     if (stop) content = <StopView stop={stop} bundle={bundle} plan={plan} schedule={schedule} user={user} onEditNote={setEditing} />;
   }
+  if (selection.kind === "member") content = <MemberView userId={selection.userId} bundle={bundle} schedule={schedule} />;
   if (selection.kind === "road") content = <RoadView sel={selection} bundle={bundle} schedule={schedule} />;
   if (selection.kind === "note") {
     const note = bundle.notes.find((n) => n.id === selection.noteId);
@@ -200,6 +206,7 @@ function StopView({
   const bookings = bundle.bookings.filter((b) => b.stopId === stop.id);
   const conflicts = schedule.conflicts.filter((c) => c.stopId === stop.id && c.level !== "info");
   const setBookingDraft = useUI((s) => s.setBookingDraft);
+  const mobile = useIsMobile();
   // Optional stop: re-run the schedule with it slotted in, to show its times and the knock-on effect.
   const whatIf = (() => {
     if (!detour || !plan || !stop.enabled) return null;
@@ -414,7 +421,7 @@ function StopView({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="hud-label">bookings</span>
-            {crew && (
+            {crew && !mobile && (
               <Button size="xs" variant="ghost" onClick={() => setBookingDraft({ stopId: stop.id })}>
                 <Plus /> Booking
               </Button>
@@ -426,7 +433,7 @@ function StopView({
             return (
               <button
                 key={b.id}
-                disabled={!crew}
+                disabled={!crew || mobile}
                 onClick={() => setBookingDraft({ id: b.id })}
                 className="flex w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left text-xs enabled:hover:border-primary/50"
               >
@@ -643,6 +650,72 @@ function RoadView({
       >
         <Navigation className="size-3" /> Navigate here in Google Maps
       </a>
+    </div>
+  );
+}
+
+function MemberView({ userId, bundle, schedule }: { userId: number; bundle: TripBundle; schedule: Schedule }) {
+  const live = useUI((s) => s.live);
+  const trailUserId = useUI((s) => s.trailUserId);
+  const setTrailUserId = useUI((s) => s.setTrailUserId);
+  const m = live?.members.find((x) => x.userId === userId);
+  if (!m) return <Header title="Not sharing" />;
+  const progress = live ? computeProgress(schedule, [m], live.now) : null;
+  const next = progress && bundle.stops.find((s) => s.id === progress.nextStopId);
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3 pr-6">
+        <div className="flex size-10 items-center justify-center rounded-full font-mono text-sm font-bold text-background" style={{ background: m.color }}>
+          {initials(m.name)}
+        </div>
+        <div>
+          <h3 className="font-medium leading-tight">{m.name}</h3>
+          <p className="text-xs text-muted-foreground">
+            {m.status === "at_stop" && m.placeName ? `At ${m.placeName}` : STATUS_LABEL[m.status]}
+            {m.at ? ` · ${timeAgo(new Date(m.at))}` : ""}
+            {m.fuzzed ? " · approximate area" : ""}
+          </p>
+        </div>
+      </div>
+      {m.lat != null && (
+        <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+          <Stat label="speed" value={m.speed != null ? `${Math.round(m.speed * 3.6)} km/h` : "—"} />
+          <Stat
+            label="battery"
+            value={m.battery != null ? `${Math.round(m.battery * 100)}%` : "—"}
+            sub={m.charging ? "charging" : undefined}
+          />
+          <Stat label="accuracy" value={m.accuracy != null ? `±${Math.round(m.accuracy)} m` : "—"} />
+        </div>
+      )}
+      {progress && next && !progress.offRoute && (
+        <div className="rounded-md border border-border p-2 text-xs">
+          <div className="text-muted-foreground">Next on the plan</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-medium">{next.name}</span>
+            <span className="font-mono">~{fmtTime(progress.etaNext)}</span>
+            <span className={cn("ml-auto font-mono", drift(progress.driftMin).cls)}>{drift(progress.driftMin).text}</span>
+          </div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">planned {fmtTime(progress.plannedNext)}</div>
+        </div>
+      )}
+      {m.battery != null && m.battery < 0.2 && !m.charging && (
+        <div className="flex items-center gap-1.5 text-xs text-warning">
+          {m.charging ? <BatteryCharging className="size-3.5" /> : <BatteryMedium className="size-3.5" />} Low battery
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {m.lat != null && !m.fuzzed && (
+          <Button size="sm" variant="outline" render={<a href={`https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}&travelmode=driving`} target="_blank" rel="noreferrer" />}>
+            <Navigation /> Navigate to {m.name.split(" ")[0]}
+          </Button>
+        )}
+        {bundle.travellers.length > 0 && (
+          <Button size="sm" variant={trailUserId === m.userId ? "default" : "ghost"} onClick={() => setTrailUserId(trailUserId === m.userId ? null : m.userId)}>
+            <Footprints /> {trailUserId === m.userId ? "Hide trail" : "Trail (24 h)"}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

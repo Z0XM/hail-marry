@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 
-type Settings = { region_states: string[]; available_states: string[]; timing: TimingSettings };
+type Settings = { region_states: string[]; available_states: string[]; timing: TimingSettings; live_public: boolean };
 type Usage = { rows: { day: string; sku: string; calls: number; cacheHits: number }[] };
 
 export function RegionPanel() {
@@ -165,5 +165,31 @@ function Num({ label, value, onChange, type }: { label: string; value: string; o
       <span className="hud-label">{label}</span>
       <Input type={type} value={value} min={0} max={24} step={type === "number" ? 0.5 : undefined} onChange={(e) => onChange(e.target.value)} />
     </label>
+  );
+}
+
+export function LivePanel() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/admin/settings") });
+  if (!data) return null;
+  return (
+    <section className="hud p-4">
+      <h2 className="font-mono text-sm font-semibold tracking-wider">LIVE VIEW</h2>
+      <div className="mt-2 flex items-start justify-between gap-4">
+        <p className="text-xs text-muted-foreground">
+          Public visitors (not logged in) see the crew&apos;s live positions. Members can still pause or blur themselves from their name menu. Battery and
+          accuracy are crew-only either way.
+        </p>
+        <Switch
+          checked={data.live_public}
+          onCheckedChange={(v) =>
+            api("/api/admin/settings", { method: "PUT", json: { live_public: v } }).then(
+              () => qc.invalidateQueries({ queryKey: ["settings"] }),
+              (e: Error) => toast.error(e.message),
+            )
+          }
+        />
+      </div>
+    </section>
   );
 }

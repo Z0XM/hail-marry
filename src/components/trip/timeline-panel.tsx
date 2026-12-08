@@ -2,7 +2,9 @@
 
 import { BedDouble, CalendarClock, CircleAlert, CloudFog, Info, Lock, Moon, Settings2, Ticket, TriangleAlert, Users } from "lucide-react";
 import { Fragment, useState } from "react";
+import { drift } from "@/components/live/mission-bar";
 import { DAY_COLORS } from "@/components/map/layers";
+import { computeProgress } from "@/lib/live/progress";
 import { Button } from "@/components/ui/button";
 import type { PublicUser } from "@/lib/auth/session";
 import { formatDuration, formatKm } from "@/lib/format";
@@ -24,6 +26,8 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
   const flyTo = useUI((s) => s.flyTo);
   const setSetupOpen = useUI((s) => s.setSetupOpen);
   const byDay = useUI((s) => s.layers.days);
+  const live = useUI((s) => s.live);
+  const progress = live ? computeProgress(schedule, live.members, live.now) : null;
   const toggleLayer = useUI((s) => s.toggleLayer);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
   const pick = (stopId: number) => {
@@ -88,6 +92,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
                     </div>
                   )}
                   {leg && <LegRow leg={leg} />}
+                  {leg && progress && progress.leg.fromId === leg.fromId && progress.leg.toId === leg.toId && <NowRow fraction={progress.fraction} eta={progress.etaNext} driftMin={progress.driftMin} offRoute={progress.offRoute} />}
                   <StopRow st={st} name={byId.get(st.stopId)?.name ?? "?"} anchor={byId.get(st.stopId)?.kind === "anchor"} onClick={() => pick(st.stopId)} bookings={bundle.bookings.filter((b) => b.stopId === st.stopId).length} />
                 </Fragment>
               );
@@ -129,6 +134,21 @@ function StopRow({ st, name, anchor, onClick, bookings }: { st: StopTime; name: 
         </div>
       </div>
     </button>
+  );
+}
+
+function NowRow({ fraction, eta, driftMin, offRoute }: { fraction: number; eta: number; driftMin: number; offRoute: boolean }) {
+  const d = drift(driftMin);
+  return (
+    <div className="ml-[3.1rem] flex items-center gap-2 py-0.5 font-mono text-[10px]">
+      <span className="relative flex size-2.5">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
+        <span className="relative inline-flex size-2.5 rounded-full bg-primary" />
+      </span>
+      <span className="text-primary">NOW · {Math.round(fraction * 100)}% of this leg</span>
+      <span>ETA {fmtTime(eta)}</span>
+      {offRoute ? <span className="text-warning">off route</span> : <span className={d.cls}>{d.text}</span>}
+    </div>
   );
 }
 

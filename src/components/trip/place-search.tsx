@@ -82,7 +82,7 @@ export function PlaceSearch({
       setLoading(true);
       const r = await api<({ kind: "place" } & PickResult) | ({ kind: "list" } & ListResult)>(`/api/geo/link?url=${encodeURIComponent(url.trim())}`);
       if (r.kind === "list") {
-        if (!onList) throw new Error("Paste list links in the main search box");
+        if (!onList) throw new Error("Saved lists can be added from a laptop, in the main search box");
         onList(r);
       } else onPick(r);
       setQ("");

@@ -2,17 +2,19 @@
 
 import { create } from "zustand";
 import type { PlaceSummary } from "@/lib/geo/types";
+import type { LiveSnapshot } from "@/lib/live/types";
 import type { BookingType } from "@/lib/trip/types";
 
 export type Selection =
   | { kind: "place"; place: PlaceSummary; allowed: boolean; loading?: boolean }
   | { kind: "stop"; stopId: number }
   | { kind: "note"; noteId: number }
+  | { kind: "member"; userId: number }
   /** A point clicked on the route: when the crew passes it. */
   | { kind: "road"; lat: number; lng: number; journeyId: number; fromId: number; toId: number; fraction: number }
   | null;
 
-export type Panel = "stops" | "plan" | "bookings" | "costs" | "notes" | "log";
+export type Panel = "live" | "stops" | "plan" | "bookings" | "costs" | "notes" | "log";
 
 export type BookingDraft = { id?: number; stopId?: number | null; type?: BookingType };
 
@@ -21,7 +23,17 @@ type Camera = { lat: number; lng: number; zoom?: number } | { fit: { lat: number
 /** "all" or a single journey id. */
 export type View = "all" | number;
 
+export type SharerState = "off" | "ask" | "starting" | "on" | "denied" | "unavailable" | "paused";
+
 type UI = {
+  live: LiveSnapshot | null;
+  setLive: (l: LiveSnapshot) => void;
+  /** This device's location sharing. */
+  sharer: { state: SharerState; lastSentAt: number | null };
+  setSharer: (s: Partial<UI["sharer"]>) => void;
+  /** Member whose recent trail is drawn on the map. */
+  trailUserId: number | null;
+  setTrailUserId: (id: number | null) => void;
   /** Map, or the itinerary (days × hours) in place of the map. */
   mode: "map" | "itinerary";
   setMode: (m: "map" | "itinerary") => void;
@@ -61,6 +73,12 @@ export type NoteDraft = {
 };
 
 export const useUI = create<UI>((set) => ({
+  live: null,
+  setLive: (live) => set({ live }),
+  sharer: { state: "off", lastSentAt: null },
+  setSharer: (p) => set((s) => ({ sharer: { ...s.sharer, ...p } })),
+  trailUserId: null,
+  setTrailUserId: (trailUserId) => set({ trailUserId }),
   mode: "map",
   setMode: (mode) => set({ mode }),
   view: "all",
