@@ -131,7 +131,7 @@ export const stops = pgTable(
     orderLocked: boolean("order_locked").notNull().default(false),
     /** Force this stop into the leg after anchor #segment (0-based). null = auto. */
     segment: integer("segment"),
-    dwellMin: integer("dwell_min").notNull().default(30),
+    dwellMin: integer("dwell_min").notNull().default(60),
     fixedDepartAt: ts("fixed_depart_at"),
     overnight: boolean("overnight").notNull().default(false),
     /** Entry/ticket estimate per person (₹), used when no booking covers it. */

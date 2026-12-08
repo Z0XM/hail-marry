@@ -22,6 +22,9 @@ type Camera = { lat: number; lng: number; zoom?: number } | { fit: { lat: number
 export type View = "all" | number;
 
 type UI = {
+  /** Map, or the itinerary (days × hours) in place of the map. */
+  mode: "map" | "itinerary";
+  setMode: (m: "map" | "itinerary") => void;
   view: View;
   setView: (v: View) => void;
   selection: Selection;
@@ -58,6 +61,8 @@ export type NoteDraft = {
 };
 
 export const useUI = create<UI>((set) => ({
+  mode: "map",
+  setMode: (mode) => set({ mode }),
   view: "all",
   setView: (view) => set({ view }),
   selection: null,

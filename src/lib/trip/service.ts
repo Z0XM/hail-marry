@@ -456,7 +456,7 @@ export async function addStopsBulk(
       placeId: p.placeId ?? null,
       kind: "visit" as const,
       priority: "secondary" as const,
-      dwellMin: 45,
+      dwellMin: 60,
       order: ++order,
       createdBy: user.id,
     });

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { PublicUser } from "@/lib/auth/session";
 import { formatDuration, formatKm, fromLocalInput, toLocalInput } from "@/lib/format";
-import { etaAlong, fmtDate, fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
+import { buildSchedule, etaAlong, fmtDate, fmtDateTime, fmtTime, planWithDetour, type Schedule } from "@/lib/trip/schedule";
 import type { NoteDTO, StopDTO, StopKind, TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 import { BOOKING_ICON, bookingWhen } from "./bookings-panel";
@@ -200,6 +200,26 @@ function StopView({
   const bookings = bundle.bookings.filter((b) => b.stopId === stop.id);
   const conflicts = schedule.conflicts.filter((c) => c.stopId === stop.id && c.level !== "info");
   const setBookingDraft = useUI((s) => s.setBookingDraft);
+  // Optional stop: re-run the schedule with it slotted in, to show its times and the knock-on effect.
+  const whatIf = (() => {
+    if (!detour || !plan || !stop.enabled) return null;
+    const s2 = buildSchedule({
+      trip: bundle.trip,
+      journeys: bundle.journeys,
+      stops: bundle.stops,
+      bookings: bundle.bookings,
+      travellers: bundle.travellers,
+      timing: bundle.timing,
+      plan: planWithDetour(plan, stop.journeyId, detour, bundle.stops),
+    });
+    const t = s2.stopTimes.get(stop.id);
+    const before = schedule.journeys.find((j) => j.journeyId === stop.journeyId)?.endAt;
+    const after = s2.journeys.find((j) => j.journeyId === stop.journeyId)?.endAt;
+    if (!t || before == null || after == null) return null;
+    const lastJourney = schedule.journeys.at(-1);
+    const tripAfter = s2.journeys.at(-1)?.endAt;
+    return { t, before, after, tripBefore: lastJourney?.endAt, tripAfter, lastIsSame: lastJourney?.journeyId === stop.journeyId };
+  })(); // React Compiler memoizes this
 
   return (
     <div className="space-y-3">
@@ -233,9 +253,44 @@ function StopView({
 
       {time && (
         <div className="grid grid-cols-3 gap-2 font-mono text-xs">
-          <Stat label="arrive" value={time.arriveAt != null ? fmtTime(time.arriveAt) : "start"} sub={time.arriveAt != null ? fmtDate(time.arriveAt) : undefined} />
+          <Stat label="enter" value={time.arriveAt != null ? fmtTime(time.arriveAt) : "start"} sub={time.arriveAt != null ? `day ${time.day} · ${fmtDate(time.arriveAt)}` : undefined} />
           <Stat label="leave" value={time.departAt != null ? fmtTime(time.departAt) : "end"} sub={time.departAt != null ? fmtDate(time.departAt) : undefined} />
-          <Stat label="day" value={`${time.day}`} sub={time.hold === "overnight" || time.hold === "hotel" ? "overnight" : time.waitMin ? `wait ${time.waitMin}m` : undefined} />
+          <Stat
+            label="time there"
+            value={time.arriveAt != null && time.departAt != null ? formatDuration((time.departAt - time.arriveAt) / 1000) : "—"}
+            sub={time.hold === "overnight" || time.hold === "hotel" ? "overnight" : time.waitMin ? `incl. ${time.waitMin}m wait` : undefined}
+          />
+        </div>
+      )}
+      {whatIf && (
+        <div className="space-y-2 rounded-md border border-dashed border-primary/50 bg-primary/5 p-2.5">
+          <div className="hud-label text-primary">if you add it</div>
+          <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+            <Stat label="enter" value={whatIf.t.arriveAt != null ? fmtTime(whatIf.t.arriveAt) : "—"} sub={whatIf.t.arriveAt != null ? `day ${whatIf.t.day}` : undefined} />
+            <Stat label="leave" value={whatIf.t.departAt != null ? fmtTime(whatIf.t.departAt) : "—"} />
+            {whatIf.after - whatIf.before < 60_000 ? (
+              <Stat label="adds" value="no change" sub="absorbed by a later hotel / fixed time" />
+            ) : (
+              <Stat label="adds" value={`+${formatDuration((whatIf.after - whatIf.before) / 1000)}`} sub={`${formatDuration(detour!.extraSec)} drive + ${formatDuration(stop.dwellMin * 60)} stay`} />
+            )}
+          </div>
+          <div className="text-xs">
+            <span className="text-muted-foreground">{journey?.name ?? "Journey"} ends </span>
+            <span className="font-mono">{fmtDateTime(whatIf.before)}</span>
+            <span className="text-muted-foreground"> → </span>
+            <span className="font-mono text-primary">{fmtDateTime(whatIf.after)}</span>
+          </div>
+          {!whatIf.lastIsSame && whatIf.tripBefore != null && whatIf.tripAfter != null && whatIf.tripAfter !== whatIf.tripBefore && (
+            <div className="text-xs">
+              <span className="text-muted-foreground">Trip ends </span>
+              <span className="font-mono">{fmtDateTime(whatIf.tripBefore)}</span>
+              <span className="text-muted-foreground"> → </span>
+              <span className="font-mono text-primary">{fmtDateTime(whatIf.tripAfter)}</span>
+            </div>
+          )}
+          {whatIf.after - whatIf.before > (detour!.extraSec + stop.dwellMin * 60) * 1000 + 15 * 60_000 && (
+            <p className="text-[11px] text-warning">Pushes a later stop past a booking, fixed time or into the next morning — the end moves more than the detour itself.</p>
+          )}
         </div>
       )}
       {conflicts.map((c, i) => (

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { handler } from "@/lib/api";
 import { getCurrentUser, publicUser, requireUser } from "@/lib/auth/session";
+import { sharingChanged } from "@/lib/live/hub";
 
 export const GET = handler(async () => {
   const user = await getCurrentUser();
@@ -26,5 +27,6 @@ export const PATCH = handler(async (req: NextRequest) => {
     .set(data)
     .where(eq(schema.users.id, user.id))
     .returning();
+  if (data.sharing || data.name || data.color) sharingChanged();
   return NextResponse.json({ user: publicUser(updated) });
 });

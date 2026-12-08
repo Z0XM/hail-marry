@@ -8,6 +8,8 @@ export const DEFAULT_SETTINGS = {
   region_states: ["Maharashtra", "Gujarat", "Madhya Pradesh", "Rajasthan", "Haryana", "Delhi"] as string[],
   ai_model: "claude-haiku-5-5" as string,
   ai_effort: "medium" as string,
+  /** Public (logged-out) visitors see live positions. */
+  live_public: true as boolean,
   timing: {
     dayStart: "07:30",
     nightStart: "22:00",

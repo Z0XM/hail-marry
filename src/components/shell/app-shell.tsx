@@ -1,7 +1,7 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { CalendarClock, CalendarCheck, Command, IndianRupee, List, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { CalendarClock, CalendarCheck, CalendarRange, Command, IndianRupee, List, Map as MapIcon, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
@@ -12,6 +12,7 @@ import { BookingDialog } from "@/components/trip/booking-dialog";
 import { BookingsPanel } from "@/components/trip/bookings-panel";
 import { CommandPalette } from "@/components/trip/command-palette";
 import { CostsPanel } from "@/components/trip/costs-panel";
+import { ItineraryView } from "@/components/trip/itinerary-view";
 import { TimelinePanel } from "@/components/trip/timeline-panel";
 import { LogPanel } from "@/components/trip/log-panel";
 import { Metrics } from "@/components/trip/metrics";
@@ -115,6 +116,12 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         <CameraController bundle={bundle} />
       </TripMap>
 
+      {ui.mode === "itinerary" && bundle && (
+        <div className="grid-bg absolute inset-0 z-[5] overflow-y-auto bg-background pt-[4.25rem] md:pl-[21rem]">
+          <ItineraryView bundle={bundle} view={view} schedule={schedule} />
+        </div>
+      )}
+
       {/* Top bar */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
         <div className="hud pointer-events-auto flex h-11 shrink-0 items-center gap-3 px-3">
@@ -128,6 +135,12 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             </>
           )}
         </div>
+        {bundle?.trip && (
+          <div className="hud pointer-events-auto flex h-11 items-center gap-0.5 px-1">
+            <ModeButton active={ui.mode === "map"} onClick={() => ui.setMode("map")} icon={MapIcon} label="Map" />
+            <ModeButton active={ui.mode === "itinerary"} onClick={() => ui.setMode("itinerary")} icon={CalendarRange} label="Itinerary" />
+          </div>
+        )}
         {bundle && bundle.journeys.length > 1 && (
           <div className="hud pointer-events-auto hidden h-11 items-center px-1 md:flex">
             <ViewToggle bundle={bundle} />
@@ -262,5 +275,21 @@ function Panel({
       {current === "notes" && <NotesPanel bundle={bundle} user={user} />}
       {current === "log" && user && <LogPanel bundle={bundle} />}
     </>
+  );
+}
+
+function ModeButton({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof List; label: string }) {
+  return (
+    <button
+      onClick={onClick}
+      title={label}
+      className={cn(
+        "flex h-8 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] uppercase tracking-wider",
+        active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      <Icon className="size-3.5" />
+      <span className="hidden lg:inline">{label}</span>
+    </button>
   );
 }

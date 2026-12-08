@@ -10,7 +10,7 @@ const body = placeInput.extend({
   journeyId: z.number().int().nullish(),
   kind: z.enum(["visit", "hotel", "meal", "fuel", "rest", "custom"]).default("visit"),
   priority: z.enum(["primary", "secondary"]).default("primary"),
-  dwellMin: z.number().int().min(0).max(4320).default(45),
+  dwellMin: z.number().int().min(0).max(4320).default(60),
 });
 
 export const POST = handler(async (req: NextRequest) => {

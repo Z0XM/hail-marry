@@ -77,6 +77,9 @@ export function CommandPalette({ bundle, user, focusSearch }: { bundle: TripBund
           <CommandItem onSelect={run(() => ui.toggleLayer("notes"))}>
             <Layers /> {ui.layers.notes ? "Hide" : "Show"} notes on map
           </CommandItem>
+          <CommandItem onSelect={run(() => ui.setMode(ui.mode === "map" ? "itinerary" : "map"))}>
+            <CalendarClock /> {ui.mode === "map" ? "Itinerary view (days × hours)" : "Back to the map"}
+          </CommandItem>
           <CommandItem onSelect={run(() => ui.setPanel("plan"))}>
             <CalendarClock /> Day-by-day plan
           </CommandItem>

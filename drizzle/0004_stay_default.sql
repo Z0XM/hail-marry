@@ -1,0 +1,1 @@
+ALTER TABLE "stops" ALTER COLUMN "dwell_min" SET DEFAULT 60;

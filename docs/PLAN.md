@@ -4,7 +4,7 @@ A self-hosted, map-first web app to plan, run and live-track a road trip (first 
 
 - **URL:** https://trip.z0xm.com
 - **Hosting:** Hostinger VM (4 GB RAM), deployed with Dokploy
-- **Status:** Phases 1–3 built and deployed (plus separate journeys). Next: Phase 4 (live tracking).
+- **Status:** Phases 1–3 built and deployed (plus separate journeys). In progress: Phase 4 (live + mobile), the Itinerary view and stop time cards (§7a–7c).
 
 ---
 
@@ -315,6 +315,25 @@ Prioritised into **P1** (fold into v1), **P2** (soon after) and **P3** (nice to 
 Mobile: map full screen, stops/timeline/AI as swipe-up bottom sheets; Drive Mode as a separate view.
 ```
 
+### 7a. Two views: Map and Itinerary
+- A **Map / Itinerary** switch in the top bar. Itinerary replaces the map with the trip laid out in days and hours.
+  - One row per day, on a 24-hour bar: driving blocks (journey colour), visits and stays, nights. The night-driving window is shaded.
+  - Under each bar, a short agenda (time · what).
+  - Clicking a block opens the same stop card as on the map. It follows the Going / Return / All toggle.
+
+### 7b. Stop cards: time in and out
+- Every stop on the route shows **enter**, **leave** and **time there** (and day). New visits default to a **1 h** stay.
+- **Optional stops** show the same times *as if added*, plus the impact on the journey:
+  - the detour (+km, +min);
+  - the stay;
+  - the new **journey end time**, worked out by re-running the schedule with the stop inserted, so overnights and bookings are respected.
+
+### 7c. Mobile = follow the plan
+Laptops plan, phones follow. On a phone the app is trimmed to what's useful on the road:
+- **Kept:** the map and route, live crew positions and trail, the mission bar (progress, next stop, ETA), the day plan / itinerary, stop cards (info, times, notes, on/off toggle, optional ⇄ main, stay time), bookings (read), navigation hand-off to Google Maps.
+- **Desktop-only (hidden or read-only on phones):** Trip Setup, booking editing, the costs editor, Admin (crew grid, users, settings), the change log, bulk list import.
+- **Layout:** a bottom sheet with Live · Stops · Plan tabs, big touch targets (≥ 44 px), and no hover-only controls.
+
 ---
 
 ## 8. Build phases
@@ -327,7 +346,7 @@ Each phase ends with a deploy to `trip.z0xm.com`.
 | 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, crew notes (stops/places/map points, visibility, notes layer & panel), toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
 | 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings, **crew by leg** (who is on which leg, guests), **cost analytics** (trip total, per-head and per-person split by leg) |
 | 3 ✓ | *built:* IST timeline per day, overnight / fixed-departure / hotel check-out / ticket-slot holds, max-drive-per-day, night & fog flags, click-route ETA, colour-by-day, optional traffic-aware times (admin toggle), bookings + attachments (in Postgres), crew grid, per-head costs | |
-| 4 | **Live** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual |
+| 4 | **Live + mobile** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual, **mobile follow mode (§7c)** |
 | 5 | **Road-trip tools** | Fuel planner + next pump, nearby search (parking/food/washroom), weather at arrival, Drive Mode, Open-in-Google-Maps |
 | 6 | **AI co-pilot** | Chat dock, tools, AI suggestion markers, preview diffs, model switch, usage caps & dashboard, place notes (generate/cache/regenerate, bulk via Batches), booking extraction from email/PDF |
 | 7 | **P2/P3 polish** | PWA/offline, SOS, fuel log, expenses, checklists, stop details, morning briefing, time scrubber |

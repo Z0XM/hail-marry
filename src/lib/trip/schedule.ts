@@ -2,7 +2,7 @@
 // Pure functions, shared by the browser (instant updates) and the server (traffic-aware pass).
 // All wall-clock rules use IST (UTC+05:30) — the whole trip is in India.
 
-import type { BookingDTO, JourneyDTO, JourneyPlan, StopDTO, TimingSettings, TravellerDTO, TripDTO, TripPlan } from "./types";
+import type { BookingDTO, Detour, JourneyDTO, JourneyPlan, StopDTO, TimingSettings, TravellerDTO, TripDTO, TripPlan } from "./types";
 
 const IST = 330 * 60_000;
 const DAY = 86_400_000;
@@ -335,3 +335,45 @@ export function buildSchedule(input: {
 
 /** Time the crew passes a point `fraction` (0–1) along a leg. */
 export const etaAlong = (leg: LegTime, fraction: number) => leg.departAt + fraction * (leg.arriveAt - leg.departAt);
+
+/**
+ * "What if" for an optional stop: the plan with it slotted in where its detour goes
+ * (the replaced leg is split in two, in proportion to straight-line distance).
+ * Re-running the schedule on this respects overnights, bookings and fixed times.
+ */
+export function planWithDetour(plan: TripPlan, journeyId: number, detour: Detour, stops: StopDTO[]): TripPlan {
+  const byId = new Map(stops.map((s) => [s.id, s]));
+  const a = byId.get(detour.afterId);
+  const s = byId.get(detour.stopId);
+  const b = byId.get(detour.beforeId);
+  if (!a || !s || !b) return plan;
+  const hav = (p: { lat: number; lng: number }, q: { lat: number; lng: number }) => Math.hypot(p.lat - q.lat, (p.lng - q.lng) * Math.cos((p.lat * Math.PI) / 180));
+  const share = hav(a, s) / Math.max(1e-9, hav(a, s) + hav(s, b));
+  return {
+    journeys: plan.journeys.map((jp) => {
+      if (jp.journeyId !== journeyId) return jp;
+      const segments = jp.segments.map((sg) => {
+        if (sg.index !== detour.segment) return sg;
+        const i = sg.legs.findIndex((l) => l.fromId === detour.afterId && l.toId === detour.beforeId);
+        if (i < 0) return sg;
+        const base = sg.legs[i];
+        const dist = base.distanceMeters + detour.extraMeters;
+        const dur = base.durationSec + detour.extraSec;
+        const legs = [
+          ...sg.legs.slice(0, i),
+          { fromId: a.id, toId: s.id, distanceMeters: dist * share, durationSec: dur * share, polyline: "" },
+          { fromId: s.id, toId: b.id, distanceMeters: dist * (1 - share), durationSec: dur * (1 - share), polyline: "" },
+          ...sg.legs.slice(i + 1),
+        ];
+        const ids = [sg.fromAnchorId, ...sg.stopIds, sg.toAnchorId];
+        const at = ids.indexOf(detour.afterId);
+        const stopIds = [...sg.stopIds];
+        stopIds.splice(at, 0, s.id); // after `afterId` (index in stopIds is at, since ids has the start anchor first)
+        return { ...sg, legs, stopIds, distanceMeters: sg.distanceMeters + detour.extraMeters, durationSec: sg.durationSec + detour.extraSec };
+      });
+      const sequence = [...jp.sequence];
+      sequence.splice(sequence.indexOf(detour.afterId) + 1, 0, s.id);
+      return { ...jp, segments, sequence };
+    }),
+  };
+}
