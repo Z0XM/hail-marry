@@ -58,9 +58,9 @@ export function StopsPanel({ bundle, view, user }: { bundle: TripBundle; view: V
                   key={seg.index}
                   index={seg.index}
                   color={j.color}
-                  from={byId.get(seg.fromAnchorId)!}
-                  to={seg.index === plan.segments.length - 1 ? byId.get(seg.toAnchorId)! : null}
-                  stops={seg.stopIds.map((id) => byId.get(id)!).filter(Boolean)}
+                  from={byId.get(seg.fromAnchorId)}
+                  to={seg.index === plan.segments.length - 1 ? (byId.get(seg.toAnchorId) ?? null) : null}
+                  stops={seg.stopIds.map((id) => byId.get(id)).filter((s): s is StopDTO => !!s)}
                   legs={seg.legs}
                   detours={plan.detours.filter((d) => d.segment === seg.index)}
                   byId={byId}
@@ -122,7 +122,7 @@ function Segment({
 }: {
   index: number;
   color: string;
-  from: StopDTO;
+  from: StopDTO | undefined;
   to: StopDTO | null;
   stops: StopDTO[];
   legs: PlanLeg[];
@@ -145,7 +145,7 @@ function Segment({
 
   return (
     <div>
-      <AnchorRow stop={from} color={color} />
+      {from && <AnchorRow stop={from} color={color} />}
       <div className="ml-[11px] border-l-2 pl-3" style={{ borderColor: color, opacity: 1 }}>
         <div className="flex items-center justify-between py-1 font-mono text-[10px] text-muted-foreground">
           <span>

@@ -2,7 +2,7 @@
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
 import { CalendarClock, CalendarCheck, Command, IndianRupee, List, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
@@ -17,7 +17,8 @@ import { LogPanel } from "@/components/trip/log-panel";
 import { Metrics } from "@/components/trip/metrics";
 import { NoteComposer } from "@/components/trip/note-composer";
 import { NotesPanel } from "@/components/trip/notes-panel";
-import { PlaceSearch, resolveCoords, type PickResult } from "@/components/trip/place-search";
+import { ListImportDialog } from "@/components/trip/list-import-dialog";
+import { PlaceSearch, resolveCoords, type ListResult, type PickResult } from "@/components/trip/place-search";
 import { SelectionCard } from "@/components/trip/selection-card";
 import { SetupDialog } from "@/components/trip/setup-dialog";
 import { StopsPanel } from "@/components/trip/stops-panel";
@@ -42,6 +43,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   const ui = useUI();
   const actions = useTripActions();
   const searchRef = useRef<HTMLInputElement>(null);
+  const [list, setList] = useState<ListResult | null>(null);
   const focusSearch = useCallback(() => searchRef.current?.focus(), []);
 
   const showPick = useCallback(
@@ -133,7 +135,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         )}
         {user && bundle?.trip && (
           <div className="hud pointer-events-auto hidden h-11 w-full max-w-sm items-center px-1.5 sm:flex">
-            <PlaceSearch inputRef={searchRef} onPick={showPick} placeholder="Search a place to add   ( / )" className="w-full" />
+            <PlaceSearch inputRef={searchRef} onPick={showPick} onList={setList} placeholder="Search or paste a Maps link   ( / )" className="w-full" />
           </div>
         )}
         <div className="ml-auto flex gap-2">
@@ -177,6 +179,10 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
                   ui.setMobilePanelOpen(false);
                   showPick(r);
                 }}
+                onList={(l) => {
+                  ui.setMobilePanelOpen(false);
+                  setList(l);
+                }}
               />
             </div>
           )}
@@ -199,6 +205,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
       {bundle && <SelectionCard bundle={bundle} plan={plan} schedule={schedule} user={user} />}
       {bundle && user && <BookingDialog bundle={bundle} />}
+      {bundle && user && <ListImportDialog bundle={bundle} list={list} onClose={() => setList(null)} />}
       {bundle && user && <SetupDialog bundle={bundle} />}
       {user && <NoteComposer listenDraft />}
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />

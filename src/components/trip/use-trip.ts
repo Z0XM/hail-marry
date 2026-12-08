@@ -27,13 +27,29 @@ export function usePlan(bundle: TripBundle | undefined) {
       bundle.stops.map((s) => [s.id, s.journeyId, s.lat, s.lng, s.enabled, s.priority, s.state, s.order, s.orderLocked, s.segment, s.dwellMin, s.kind]),
     ]);
   }, [bundle]);
-  return useQuery({
+  const q = useQuery({
     queryKey: ["plan", sig],
     queryFn: () => api<TripPlan | null>("/api/trip/plan"),
     enabled: !!sig,
     placeholderData: (prev) => prev, // keep the old route on screen while recomputing
     staleTime: Infinity,
   });
+  // The previous route is only shown while it still matches the trip: after Trip Setup replaces
+  // cities, it points at stops that no longer exist, so drop it until the new one arrives.
+  const data = useMemo(() => {
+    const p = q.data;
+    if (!p || !bundle) return p;
+    const stopIds = new Set(bundle.stops.map((s) => s.id));
+    const journeyIds = new Set(bundle.journeys.map((j) => j.id));
+    const ok = p.journeys.every(
+      (j) =>
+        journeyIds.has(j.journeyId) &&
+        j.sequence.every((id) => stopIds.has(id)) &&
+        j.detours.every((d) => stopIds.has(d.stopId) && stopIds.has(d.afterId) && stopIds.has(d.beforeId)),
+    );
+    return ok ? p : undefined;
+  }, [q.data, bundle]);
+  return { ...q, data };
 }
 
 export const JOURNEY_COLORS = ["#FF6A00", "#22D3EE", "#A3E635", "#F472B6", "#FACC15", "#818CF8"];

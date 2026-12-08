@@ -145,7 +145,7 @@ export function buildSchedule(input: {
     let start: number | null = j.departureAt ? Date.parse(j.departureAt) : null;
     if (start == null && ji === 0 && trip.departureAt) start = Date.parse(trip.departureAt);
     if (start == null && prevEnd != null) {
-      const endAnchor = byId.get(out.journeys.at(-1)!.stops.at(-1)!.stopId);
+      const endAnchor = byId.get(out.journeys.at(-1)?.stops.at(-1)?.stopId ?? -1);
       start = nextAt(prevEnd + (endAnchor?.dwellMin ?? 0) * MIN + sleep, timing.dayStart);
     }
     if (start == null) {
@@ -248,7 +248,7 @@ export function buildSchedule(input: {
       out.stopTimes.set(stop.id, st);
 
       if (leg && i > 0) {
-        const from = byId.get(seq[i - 1])!;
+        const from = byId.get(seq[i - 1]) ?? stop;
         const dep = t;
         const arr = arrive!;
         js.legs.push({

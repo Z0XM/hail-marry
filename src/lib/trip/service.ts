@@ -3,7 +3,8 @@ import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getDb, schema, type DB } from "@/db";
 import type { Car, Journey, Stop, Trip, User } from "@/db/schema";
 import { HttpError } from "@/lib/auth/session";
-import { regionBounds } from "@/lib/geo/region";
+import { haversineMeters } from "@/lib/geo/polyline";
+import { isAllowed, regionBounds } from "@/lib/geo/region";
 import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
 import { bestJourneyFor } from "./planner";
@@ -411,4 +412,66 @@ export async function saveCostExtras(user: User, extras: CostExtras) {
     before: { trips: [trip] as never },
     after: { trips: [after] as never },
   });
+}
+
+/**
+ * Bulk add (e.g. a pasted Google Maps list): every place becomes an optional stop in the journey
+ * it fits best. Places already on the trip (within 150 m) or outside the region are skipped.
+ */
+export async function addStopsBulk(
+  user: User,
+  places: { name: string; address?: string | null; lat: number; lng: number; placeId?: string | null; state?: string | null }[],
+  opts: { journeyId: number | null; label: string | null },
+) {
+  const db = await getDb();
+  const trip = await requireActiveTrip(db);
+  const region = await getRegion();
+  const [existing, journeys] = await Promise.all([loadStops(db, trip.id), loadJourneys(db, trip.id)]);
+  if (opts.journeyId && !journeys.some((j) => j.id === opts.journeyId)) throw new HttpError(400, "Unknown journey");
+  const journeyDTOs = journeys.map(toJourneyDTO);
+  const stopDTOs = existing.map(toStopDTO);
+  const taken = [...existing];
+  let order = Math.max(0, ...existing.map((s) => s.order));
+  const rows = [];
+  let duplicates = 0;
+  let outside = 0;
+  for (const p of places) {
+    if (taken.some((s) => haversineMeters(s, p) < 150 || (p.placeId && s.placeId === p.placeId))) {
+      duplicates++;
+      continue;
+    }
+    if (!isAllowed(region.states, p.state ?? null, p.lat, p.lng)) {
+      outside++;
+      continue;
+    }
+    const journeyId = opts.journeyId ?? bestJourneyFor(p, journeyDTOs, stopDTOs);
+    if (!journeyId) throw new HttpError(409, "Set up a journey first");
+    rows.push({
+      tripId: trip.id,
+      journeyId,
+      name: p.name.slice(0, 120),
+      address: p.address ?? null,
+      lat: p.lat,
+      lng: p.lng,
+      placeId: p.placeId ?? null,
+      kind: "visit" as const,
+      priority: "secondary" as const,
+      dwellMin: 45,
+      order: ++order,
+      createdBy: user.id,
+    });
+    taken.push({ ...rows.at(-1)!, placeId: p.placeId ?? null } as never);
+  }
+  const added = rows.length ? await db.insert(schema.stops).values(rows).returning() : [];
+  if (added.length) {
+    await recordChange(db, {
+      tripId: trip.id,
+      userId: user.id,
+      action: "add_stops",
+      summary: `Added ${added.length} optional stop${added.length > 1 ? "s" : ""}${opts.label ? ` from “${opts.label}”` : ""}`,
+      before: { stops: [] },
+      after: { stops: added as never },
+    });
+  }
+  return { added: added.length, duplicates, outside };
 }

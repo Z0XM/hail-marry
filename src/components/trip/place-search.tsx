@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, MapPin, Search } from "lucide-react";
+import { Link2, ListPlus, Loader2, MapPin, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,13 @@ import { cn } from "@/lib/utils";
 const COORDS = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
 
 export type PickResult = { place: PlaceSummary; allowed: boolean };
+
+export type ListResult = {
+  title: string | null;
+  places: (PickResult & { existingStopId: number | null; existingName: string | null })[];
+};
+
+const MAPS_LINK = /^\s*https?:\/\/(maps\.app\.goo\.gl|goo\.gl|(www\.|maps\.)?google\.(com|co\.in))\//i;
 
 /** Resolve a typed "lat, lng" or a Google place id to a place (with region check). */
 export async function resolveCoords(lat: number, lng: number): Promise<PickResult> {
@@ -23,12 +30,15 @@ export async function resolveCoords(lat: number, lng: number): Promise<PickResul
  */
 export function PlaceSearch({
   onPick,
-  placeholder = "Search a place or paste lat, lng",
+  placeholder = "Search, paste lat, lng or a Maps link",
   className,
   autoFocus,
   inputRef,
+  onList,
 }: {
   onPick: (r: PickResult) => void;
+  /** Called for a pasted Google Maps saved-list link. Without it, lists are refused. */
+  onList?: (l: ListResult) => void;
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
@@ -43,7 +53,7 @@ export function PlaceSearch({
   const session = useRef<string>(crypto.randomUUID());
 
   useEffect(() => {
-    if (q.trim().length < 2 || COORDS.test(q)) return;
+    if (q.trim().length < 2 || COORDS.test(q) || MAPS_LINK.test(q)) return;
     const t = setTimeout(async () => {
       setLoading(true);
       try {
@@ -63,10 +73,29 @@ export function PlaceSearch({
     return () => clearTimeout(t);
   }, [q]);
 
-  const searchable = q.trim().length >= 2 && !COORDS.test(q);
+  const isLink = MAPS_LINK.test(q);
+  const searchable = q.trim().length >= 2 && !COORDS.test(q) && !isLink;
   const shown = searchable ? items : [];
 
+  async function openLink(url: string) {
+    try {
+      setLoading(true);
+      const r = await api<({ kind: "place" } & PickResult) | ({ kind: "list" } & ListResult)>(`/api/geo/link?url=${encodeURIComponent(url.trim())}`);
+      if (r.kind === "list") {
+        if (!onList) throw new Error("Paste list links in the main search box");
+        onList(r);
+      } else onPick(r);
+      setQ("");
+      setOpen(false);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function pick(s?: Suggestion) {
+    if (isLink) return openLink(q);
     try {
       setLoading(true);
       const m = q.match(COORDS);
@@ -94,6 +123,14 @@ export function PlaceSearch({
         autoFocus={autoFocus}
         value={q}
         onChange={(e) => setQ(e.target.value)}
+        onPaste={(e) => {
+          const text = e.clipboardData.getData("text");
+          if (MAPS_LINK.test(text)) {
+            e.preventDefault();
+            setQ(text.trim());
+            void openLink(text);
+          }
+        }}
         onFocus={() => shown.length && setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -108,6 +145,19 @@ export function PlaceSearch({
         className="h-8 pl-8 pr-7 text-sm"
       />
       {loading && <Loader2 className="absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 animate-spin text-primary" />}
+      {isLink && !loading && (
+        <div className="hud absolute left-0 right-0 top-full z-50 mt-1 p-1">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => openLink(q)}
+            className="flex w-full items-center gap-2 rounded bg-accent px-2 py-1.5 text-left text-sm"
+          >
+            <Link2 className="size-3.5 text-primary" /> Open Google Maps link
+            <ListPlus className="ml-auto size-3.5 text-muted-foreground" />
+          </button>
+        </div>
+      )}
       {open && searchable && (shown.length > 0 || !enabled) && (
         <ul className="hud absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto p-1">
           {!enabled && (
