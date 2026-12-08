@@ -106,6 +106,12 @@ locations    user_id, lat, lng, accuracy, speed, heading, battery, recorded_at
 fuel_log     trip_id, at, lat, lng, litres, price, odometer
 chat_threads / chat_messages / ai_usage(user_id, date, input_tokens, output_tokens, cost)
 changes      id, trip_id, user_id, at, action, before(jsonb), after(jsonb)   -- audit + undo
+bookings     id, trip_id, stop_id?, type(hotel|ticket|activity|restaurant|transport|other),
+             title, provider, confirmation_no, starts_at, ends_at, address, phone,
+             cost, paid(paid|pay_at_venue|partial), guests, notes, extracted_from_ai
+booking_files id, booking_id, filename, mime, bytes(bytea)        -- PDFs/screenshots, crew-only
+place_notes  place_key(place_id or rounded lat,lng), content(jsonb), sources(jsonb),
+             model, generated_at, generated_by                     -- shared across trips
 ```
 
 **Anchors** (start, major cities, end) are just stops of `kind=anchor`, ordered. Stops between two anchors form a *segment*; optimisation reorders within a segment, never across, so the trip skeleton is always respected. All of this is configured in the in-app **Trip Setup** wizard.
@@ -123,12 +129,29 @@ changes      id, trip_id, user_id, at, action, before(jsonb), after(jsonb)   -- 
 - Drag a stop in the sidebar to pin its order manually, or let it auto-optimise.
 - Trip metrics strip: total km, drive time, stops, days, per-day drive hours, tolls, fuel cost.
 
+### 5.1a Trip region (map limit)
+- The map, search and pin-dropping are limited to the trip's states. Default: **Maharashtra, Gujarat, Madhya Pradesh, Rajasthan, Haryana, Delhi**. Editable in Admin → Settings (stored in `settings`, not in code).
+- Map: `restriction.latLngBounds` = bounding box of the selected states (~15.6–30.9°N, 68.1–82.8°E), with loose edges so panning doesn't feel boxed in.
+- Search: Places requests use that box as `locationRestriction`, then results are filtered to the allowed states (by the state in the address). Pins dropped outside the region are refused with a short message.
+- Benefit: more relevant results and better cache hits. It does not reduce map-load billing (billed per page load, not per area).
+
 ### 5.2 Timing engine
 - Inputs: departure time, per-stop dwell (visit/meal/rest/sleep/buffer), fixed departure times (hotel check-out), overnight flags.
 - Output: arrival/departure for every stop, using traffic predictions for the actual time each leg is driven.
 - **Click anywhere on the route** → "You'll be here around 14:35, Day 2".
 - Timeline panel (per day) — the source of truth for "what are we doing when".
 - Any change ripples through downstream times instantly.
+
+### 5.2a Bookings
+- A **Bookings** panel (and a section on each stop's card) for hotels, monument tickets, activities, restaurant reservations, car service, anything.
+- Fields: type, title, linked stop, provider, confirmation number, check-in/out or slot start/end, address, phone, cost, payment status (paid / pay at venue / partial), guests, notes, attachments (PDF or screenshot).
+- **Add from a confirmation:** paste the booking email/SMS text or upload the PDF/screenshot → AI extracts the fields → you review and save.
+- **Feeds the timing engine:**
+  - a hotel booking makes its stop an overnight with check-in/check-out as fixed times;
+  - a ticket/activity slot becomes a fixed arrival window;
+  - conflicts are flagged, e.g. "ETA 21:40 but check-in desk closes 21:00", "slot 10:00 but you arrive 10:45".
+- Editing a booking updates the schedule immediately; every edit goes into the change log/undo.
+- **Privacy:** public visitors see only "Hotel · Udaipur · 2 nights". Confirmation numbers, costs, phones and files are crew-only.
 
 ### 5.3 Road conditions
 - Google live traffic layer + traffic-aware ETAs.
@@ -151,6 +174,25 @@ changes      id, trip_id, user_id, at, action, before(jsonb), after(jsonb)   -- 
 - Tools: `get_trip`, `add_stop`, `update_stop` (toggle/priority/dwell), `suggest_places` (renders AI markers), `search_along_route`, `search_nearby`, `get_weather`, `eta_at_point`, `get_friend_locations`, `plan_fuel`, plus Anthropic's server-side `web_search`.
 - Edits are applied with **undo**; bigger changes come as a **preview diff** ("+2 stops, +1h10, arrive Delhi 21:40 instead of 20:30") to accept/reject.
 - Cost controls: cached system prompt + tool list; compact trip snapshot per turn; history compaction; per-user daily cap; usage shown in Admin.
+
+### 5.7 Place notes (AI, generated once, cached)
+For every stop, a **Notes** tab with practical, place-specific info:
+
+| Section | Examples |
+|---|---|
+| Summary | What it is, why go, how long to spend |
+| Timings | Opening hours, closed days, best time of day, last entry |
+| Tickets | Price (Indian adult / child / foreigner), camera fee, where/how to buy (online link, counter, ASI app), advance booking needed? |
+| Parking | Available? on-site/street/paid lot, approx cost, distance to entrance, tips for busy days |
+| Rules & tips | Dress code, bags/phones allowed, guides, crowds, scams to avoid, toilets, food nearby |
+| Warnings | e.g. "Closed Mondays — you arrive on a Monday" (checked against our schedule) |
+| Sources | Links the AI used, plus a "generated on" date |
+
+- **How it's made:** Google Places data (hours, rating, parking options) as facts + Claude with web search to fill the rest, returned as structured JSON (fixed schema) so it renders as clean cards.
+- **Cached in `place_notes`**, keyed by Google place ID and shared across trips. Generated only when missing; **Regenerate** button per place; notes older than 60 days show "may be outdated".
+- **Bulk:** "Generate notes for all stops" fills only the missing ones. Bulk runs use the Message Batches API (50% cheaper, results within minutes to hours); a single place generates live.
+- Visible to everyone (general info). Generating/regenerating is crew-only.
+- The co-pilot reads these notes, so "is there parking at Kumbhalgarh?" is answered from the cache instead of a new web search.
 
 ---
 
@@ -179,7 +221,7 @@ Prioritised into **P1** (fold into v1), **P2** (soon after) and **P3** (nice to 
 | **Undo / redo + change log** | Every edit (human or AI) is reversible; see who changed what. | P1 |
 | **Scenarios** | Duplicate the plan ("Plan B — via Jaipur"), compare totals side by side, promote one. | P3 |
 | **Corridor explorer** | "Highly-rated places within 15 km of my route" heat overlay. | P3 |
-| **Stop details** | Booking refs, check-in/out, phone, notes, attachments per stop (hotels). | P2 |
+| **Stop details** | Notes, phone, photos per stop. Bookings and AI place notes are now core features (§5.2a, §5.7). | P2 |
 
 ### Money & logistics
 | Feature | What it does | Pri |
@@ -237,11 +279,11 @@ Each phase ends with a deploy to `trip.z0xm.com`.
 | # | Phase | Deliverables |
 |---|---|---|
 | 1 | **Foundation** | Next.js app, theme, Postgres + Drizzle, auth (admin + members), Admin user management, dark Google map, Dockerfile, Dokploy deploy |
-| 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), stops CRUD on map, toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
-| 3 | **Timing** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap) |
+| 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
+| 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings |
 | 4 | **Live** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual |
 | 5 | **Road-trip tools** | Fuel planner + next pump, nearby search (parking/food/washroom), weather at arrival, Drive Mode, Open-in-Google-Maps |
-| 6 | **AI co-pilot** | Chat dock, tools, AI suggestion markers, preview diffs, model switch, usage caps & dashboard |
+| 6 | **AI co-pilot** | Chat dock, tools, AI suggestion markers, preview diffs, model switch, usage caps & dashboard, place notes (generate/cache/regenerate, bulk via Batches), booking extraction from email/PDF |
 | 7 | **P2/P3 polish** | PWA/offline, SOS, fuel log, expenses, checklists, stop details, morning briefing, time scrubber |
 
 ---
