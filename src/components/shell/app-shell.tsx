@@ -1,11 +1,14 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { CalendarClock, CalendarCheck, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { Car, CalendarClock, CalendarCheck, Wrench, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
+import { DriveMode } from "@/components/tools/drive-mode";
+import { NearbyMarkers, RefuelMarkers, TrafficLayer } from "@/components/tools/tool-layers";
+import { ToolsPanel } from "@/components/tools/tools-panel";
 import { LiveFeed } from "@/components/live/live-feed";
 import { LiveMarkers, TrailLayer } from "@/components/live/live-layers";
 import { LivePanel } from "@/components/live/live-panel";
@@ -37,6 +40,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import type { PublicUser } from "@/lib/auth/session";
 import { api } from "@/lib/fetcher";
 import type { CostReport } from "@/lib/trip/costs";
+import { planRefuels, type RefuelPoint } from "@/lib/trip/fuel";
 import type { Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
@@ -47,6 +51,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   const view = useViewData(bundle, plan);
   const schedule = useSchedule(bundle, plan);
   const costs = useCosts(bundle, plan, schedule);
+  const refuels = planRefuels(schedule, bundle?.car ?? null);
   const ui = useUI();
   const actions = useTripActions();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -116,10 +121,13 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             <RouteLayer view={view} schedule={schedule} />
             <StopMarkers bundle={bundle} view={view} />
             <NoteMarkers notes={bundle.notes} />
+            <RefuelMarkers points={refuels.filter((r) => view.visibleIds.has(r.journeyId))} />
           </>
         )}
         {ui.live && <LiveMarkers members={ui.live.members} />}
         <TrailLayer />
+        <NearbyMarkers />
+        <TrafficLayer />
         {placeSel && <DroppedPin lat={placeSel.lat} lng={placeSel.lng} />}
         <CameraController bundle={bundle} />
       </TripMap>
@@ -191,7 +199,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
       {/* Side panel (desktop) */}
       <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
-        {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} />}
+        {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} />}
       </aside>
 
       {/* Side panel (mobile) */}
@@ -216,7 +224,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
               <ViewToggle bundle={bundle} className="flex-wrap" />
             </div>
           )}
-          {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} />}
+          {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} />}
         </SheetContent>
       </Sheet>
 
@@ -225,6 +233,11 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         <Button className="pointer-events-auto h-12 px-4 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
           <List /> Trip
         </Button>
+        {bundle?.trip && (
+          <Button variant="outline" className="hud pointer-events-auto h-12 w-12 md:hidden" aria-label="Drive mode" onClick={() => ui.setDriveMode(true)}>
+            <Car />
+          </Button>
+        )}
         {ui.live?.members.some((m) => m.lat != null) && (
           <Button
             variant="outline"
@@ -249,6 +262,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       {user && <NoteComposer listenDraft />}
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
       <LiveFeed />
+      {bundle?.trip && ui.driveMode && <DriveMode bundle={bundle} view={view} schedule={schedule} refuels={refuels} />}
       {user && <LocationSharer user={user} />}
     </div>
   );
@@ -260,12 +274,14 @@ function Panel({
   user,
   schedule,
   costs,
+  refuels,
 }: {
   bundle: TripBundle;
   view: ViewData;
   user: PublicUser | null;
   schedule: Schedule;
   costs: CostReport | null;
+  refuels: RefuelPoint[];
 }) {
   const panel = useUI((s) => s.panel);
   const setPanel = useUI((s) => s.setPanel);
@@ -276,6 +292,7 @@ function Panel({
     { id: "live", label: liveCount ? `Live ${liveCount}` : "Live", icon: Radio },
     { id: "stops", label: "Stops", icon: List },
     { id: "plan", label: "Plan", icon: CalendarClock, badge: errors },
+    { id: "tools", label: "Tools", icon: Wrench },
     { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: undefined },
     ...(user && !mobile ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
     { id: "notes", label: "Notes", icon: StickyNote, badge: undefined },
@@ -302,6 +319,7 @@ function Panel({
       {current === "live" && <LivePanel user={user} />}
       {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
       {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
+      {current === "tools" && <ToolsPanel bundle={bundle} view={view} schedule={schedule} user={user} refuels={refuels} />}
       {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}
       {current === "costs" && user && bundle.trip && <CostsPanel bundle={bundle} report={costs} />}
       {current === "notes" && <NotesPanel bundle={bundle} user={user} />}

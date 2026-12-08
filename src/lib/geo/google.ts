@@ -3,6 +3,7 @@ import { env } from "@/lib/env";
 import { cached } from "./cache";
 import { encodePolyline, haversineMeters } from "./polyline";
 import { canonicalState } from "./region";
+import { NEARBY, type NearbyKind, type NearbyPlace } from "./nearby-types";
 import type { Bounds, LatLng, PlaceSummary, RouteLeg, RouteResult, Suggestion } from "./types";
 
 const DAY = 86400;
@@ -300,4 +301,89 @@ function estimateRoute(origin: LatLng, destination: LatLng, inter: LatLng[], opt
     order,
     source: "estimate",
   };
+}
+
+// ---------------------------------------------------------------- Nearby / along route
+
+type SearchPlace = {
+  id: string;
+  displayName?: { text: string };
+  shortFormattedAddress?: string;
+  formattedAddress?: string;
+  location?: { latitude: number; longitude: number };
+  rating?: number;
+  userRatingCount?: number;
+  currentOpeningHours?: { openNow?: boolean };
+  parkingOptions?: Record<string, boolean>;
+  nationalPhoneNumber?: string;
+};
+
+const SEARCH_FIELDS =
+  "places.id,places.displayName,places.shortFormattedAddress,places.location,places.rating,places.userRatingCount,places.currentOpeningHours.openNow,places.parkingOptions,places.nationalPhoneNumber";
+
+const PARKING_LABEL: Record<string, string> = {
+  freeParkingLot: "free lot",
+  paidParkingLot: "paid lot",
+  freeStreetParking: "free street",
+  paidStreetParking: "paid street",
+  valetParking: "valet",
+  freeGarageParking: "free garage",
+  paidGarageParking: "paid garage",
+};
+
+function toNearby(p: SearchPlace): NearbyPlace {
+  return {
+    placeId: p.id,
+    name: p.displayName?.text ?? "Unnamed",
+    address: p.shortFormattedAddress ?? p.formattedAddress ?? null,
+    lat: p.location?.latitude ?? 0,
+    lng: p.location?.longitude ?? 0,
+    rating: p.rating ?? null,
+    ratings: p.userRatingCount ?? null,
+    openNow: p.currentOpeningHours?.openNow ?? null,
+    parking: Object.entries(p.parkingOptions ?? {})
+      .filter(([, v]) => v)
+      .map(([k]) => PARKING_LABEL[k] ?? k),
+    phone: p.nationalPhoneNumber ?? null,
+  };
+}
+
+/** Places of a kind around a point (Places API New, Nearby Search). Cached 1 day per ~500 m cell. */
+export async function searchNearby(kind: NearbyKind, at: LatLng, radiusM: number): Promise<NearbyPlace[]> {
+  if (!hasGoogle()) return [];
+  const key = { kind, lat: round(at.lat, 3), lng: round(at.lng, 3), r: Math.round(radiusM / 500) * 500 };
+  return cached("nearby", key, DAY, "places.nearby", async () => {
+    const r = await gfetch<{ places?: SearchPlace[] }>("https://places.googleapis.com/v1/places:searchNearby", {
+      method: "POST",
+      fieldMask: SEARCH_FIELDS,
+      body: JSON.stringify({
+        includedTypes: NEARBY[kind].types,
+        maxResultCount: 12,
+        rankPreference: "DISTANCE",
+        locationRestriction: { circle: { center: { latitude: at.lat, longitude: at.lng }, radius: Math.min(50_000, key.r || 500) } },
+        languageCode: "en",
+        regionCode: "IN",
+      }),
+    });
+    return (r.places ?? []).map(toNearby);
+  });
+}
+
+/** Places of a kind along a stretch of road (Text Search with searchAlongRouteParameters). */
+export async function searchAlong(kind: NearbyKind, encodedPolyline: string): Promise<NearbyPlace[]> {
+  if (!hasGoogle()) return [];
+  return cached("along", { kind, p: encodedPolyline }, DAY, "places.along", async () => {
+    const r = await gfetch<{ places?: SearchPlace[] }>("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      fieldMask: SEARCH_FIELDS,
+      body: JSON.stringify({
+        textQuery: NEARBY[kind].text,
+        searchAlongRouteParameters: { polyline: { encodedPolyline } },
+        maxResultCount: 15,
+        languageCode: "en",
+        regionCode: "IN",
+      }),
+    });
+    return (r.places ?? []).map(toNearby);
+  });
 }

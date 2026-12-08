@@ -6,6 +6,9 @@ import { formatDuration, formatKm } from "@/lib/format";
 import { fmtTime, istDay, type Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
+import { useWeather } from "@/components/tools/use-weather";
+import { WeatherChip } from "@/components/tools/weather-chip";
+import type { HourWeather } from "@/lib/geo/weather-types";
 import { useUI } from "./store";
 import type { ViewData } from "./use-trip";
 
@@ -23,13 +26,14 @@ type Block = {
   stopId: number | null;
 };
 
-type AgendaItem = { at: number; text: string; sub?: string; stopId: number | null; icon: "start" | "stop" | "drive" | "night" | "slot" | "end"; color: string };
+type AgendaItem = { at: number; text: string; sub?: string; w?: HourWeather | null; stopId: number | null; icon: "start" | "stop" | "drive" | "night" | "slot" | "end"; color: string };
 
 /** The trip laid out in days and hours: one 24-hour bar per day plus a short agenda. */
 export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; view: ViewData; schedule: Schedule }) {
   const select = useUI((s) => s.select);
   const flyTo = useUI((s) => s.flyTo);
   const now = useNow(60_000);
+  const weather = useWeather(bundle, schedule);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
   const colorOf = view.colorOf;
 
@@ -61,6 +65,7 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
           text: name,
           sub: `${fmtTime(st.arriveAt)}–${fmtTime(st.departAt)} · ${night ? "overnight" : formatDuration((st.departAt - st.arriveAt) / 1000)}${st.waitMin ? ` · wait ${st.waitMin}m` : ""}`,
           stopId: st.stopId,
+          w: weather[`s${st.stopId}`],
           icon: night ? "night" : st.hold === "slot" ? "slot" : "stop",
           color,
         });
@@ -77,6 +82,7 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
           text: `Drive to ${to}`,
           sub: `${formatDuration(leg.durationSec)} · ${formatKm(leg.distanceMeters)}${leg.night ? " · night" : ""}${leg.fog ? " · fog risk" : ""}`,
           stopId: null,
+          w: weather[`l${leg.fromId}-${leg.toId}`],
           icon: "drive",
           color,
         });
@@ -185,6 +191,7 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
                       <span className="w-11 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{fmtTime(a.at)}</span>
                       <AgendaIcon icon={a.icon} color={a.color} />
                       <span className="min-w-0 flex-1 truncate">{a.text}</span>
+                      <WeatherChip w={a.w} className="shrink-0" />
                       {a.sub && <span className="hidden shrink-0 font-mono text-[11px] text-muted-foreground sm:inline">{a.sub}</span>}
                     </button>
                     {a.sub && <div className="pl-[4.4rem] font-mono text-[10px] text-muted-foreground sm:hidden">{a.sub}</div>}

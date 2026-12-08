@@ -5,6 +5,8 @@ import { Fragment, useState } from "react";
 import { drift } from "@/components/live/mission-bar";
 import { DAY_COLORS } from "@/components/map/layers";
 import { computeProgress } from "@/lib/live/progress";
+import { useWeather, type WeatherMap } from "@/components/tools/use-weather";
+import { WeatherChip } from "@/components/tools/weather-chip";
 import { Button } from "@/components/ui/button";
 import type { PublicUser } from "@/lib/auth/session";
 import { formatDuration, formatKm } from "@/lib/format";
@@ -29,6 +31,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
   const live = useUI((s) => s.live);
   const progress = live ? computeProgress(schedule, live.members, live.now) : null;
   const toggleLayer = useUI((s) => s.toggleLayer);
+  const weather = useWeather(bundle, schedule);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
   const pick = (stopId: number) => {
     const s = byId.get(stopId);
@@ -91,9 +94,9 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
                       )}
                     </div>
                   )}
-                  {leg && <LegRow leg={leg} />}
+                  {leg && <LegRow leg={leg} weather={weather} />}
                   {leg && progress && progress.leg.fromId === leg.fromId && progress.leg.toId === leg.toId && <NowRow fraction={progress.fraction} eta={progress.etaNext} driftMin={progress.driftMin} offRoute={progress.offRoute} />}
-                  <StopRow st={st} name={byId.get(st.stopId)?.name ?? "?"} anchor={byId.get(st.stopId)?.kind === "anchor"} onClick={() => pick(st.stopId)} bookings={bundle.bookings.filter((b) => b.stopId === st.stopId).length} />
+                  <StopRow st={st} name={byId.get(st.stopId)?.name ?? "?"} anchor={byId.get(st.stopId)?.kind === "anchor"} onClick={() => pick(st.stopId)} bookings={bundle.bookings.filter((b) => b.stopId === st.stopId).length} weather={weather} />
                 </Fragment>
               );
             })}
@@ -108,7 +111,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
   );
 }
 
-function StopRow({ st, name, anchor, onClick, bookings }: { st: StopTime; name: string; anchor: boolean; onClick: () => void; bookings: number }) {
+function StopRow({ st, name, anchor, onClick, bookings, weather }: { st: StopTime; name: string; anchor: boolean; onClick: () => void; bookings: number; weather: WeatherMap }) {
   const hold = HOLD[st.hold];
   const span = st.arriveAt != null && st.departAt != null && st.departAt - st.arriveAt;
   return (
@@ -131,6 +134,7 @@ function StopRow({ st, name, anchor, onClick, bookings }: { st: StopTime; name: 
           )}
           {st.waitMin > 0 && <span className="text-warning">wait {formatDuration(st.waitMin * 60)}</span>}
           {bookings > 0 && <span>· {bookings} booking{bookings > 1 ? "s" : ""}</span>}
+          <WeatherChip w={weather[`s${st.stopId}`]} />
         </div>
       </div>
     </button>
@@ -152,7 +156,7 @@ function NowRow({ fraction, eta, driftMin, offRoute }: { fraction: number; eta: 
   );
 }
 
-function LegRow({ leg }: { leg: LegTime }) {
+function LegRow({ leg, weather }: { leg: LegTime; weather: WeatherMap }) {
   return (
     <div className="ml-[3.6rem] flex flex-wrap items-center gap-x-2 border-l border-dashed border-border py-0.5 pl-3 font-mono text-[10px] text-muted-foreground">
       <span>
@@ -168,6 +172,7 @@ function LegRow({ leg }: { leg: LegTime }) {
           <CloudFog className="size-3" /> fog risk
         </span>
       )}
+      <WeatherChip w={weather[`l${leg.fromId}-${leg.toId}`]} />
       {leg.headcount != null && (
         <span className="inline-flex items-center gap-0.5" title="People on this leg">
           <Users className="size-3" /> {leg.headcount}

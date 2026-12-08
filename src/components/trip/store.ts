@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { PlaceSummary } from "@/lib/geo/types";
 import type { LiveSnapshot } from "@/lib/live/types";
+import type { NearbyKind, NearbyPlace } from "@/lib/geo/nearby-types";
 import type { BookingType } from "@/lib/trip/types";
 
 export type Selection =
@@ -14,7 +15,7 @@ export type Selection =
   | { kind: "road"; lat: number; lng: number; journeyId: number; fromId: number; toId: number; fraction: number }
   | null;
 
-export type Panel = "live" | "stops" | "plan" | "bookings" | "costs" | "notes" | "log";
+export type Panel = "live" | "stops" | "plan" | "tools" | "bookings" | "costs" | "notes" | "log" | "ai";
 
 export type BookingDraft = { id?: number; stopId?: number | null; type?: BookingType };
 
@@ -43,7 +44,12 @@ type UI = {
   select: (s: Selection) => void;
   panel: Panel;
   setPanel: (p: Panel) => void;
-  layers: { notes: boolean; detours: boolean; days: boolean };
+  layers: { notes: boolean; detours: boolean; days: boolean; traffic: boolean; fuel: boolean };
+  /** Results of the last nearby / along-route search, shown as map markers. */
+  nearby: NearbySearch | null;
+  setNearby: (n: NearbySearch | null) => void;
+  driveMode: boolean;
+  setDriveMode: (on: boolean) => void;
   /** Booking editor: null = closed. */
   bookingDraft: BookingDraft | null;
   setBookingDraft: (d: BookingDraft | null) => void;
@@ -60,6 +66,8 @@ type UI = {
   camera: { req: Camera; seq: number } | null;
   flyTo: (c: Camera) => void;
 };
+
+export type NearbySearch = { kind: NearbyKind; where: string; results: NearbyPlace[]; loading?: boolean };
 
 export type NoteDraft = {
   target: "stop" | "place" | "point" | "day" | "trip";
@@ -87,7 +95,11 @@ export const useUI = create<UI>((set) => ({
   select: (selection) => set({ selection }),
   panel: "stops",
   setPanel: (panel) => set({ panel }),
-  layers: { notes: true, detours: true, days: false },
+  layers: { notes: true, detours: true, days: false, traffic: false, fuel: true },
+  nearby: null,
+  setNearby: (nearby) => set({ nearby }),
+  driveMode: false,
+  setDriveMode: (driveMode) => set({ driveMode }),
   bookingDraft: null,
   setBookingDraft: (bookingDraft) => set({ bookingDraft }),
   toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),

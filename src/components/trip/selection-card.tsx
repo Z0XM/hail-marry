@@ -1,5 +1,8 @@
 "use client";
 
+import { useWeather } from "@/components/tools/use-weather";
+import { WeatherBlock } from "@/components/tools/weather-chip";
+import { directionsUrls } from "@/lib/geo/gmaps";
 import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -190,6 +193,7 @@ function StopView({
   onEditNote: (n: NoteDTO) => void;
 }) {
   const actions = useTripActions();
+  const weather = useWeather(bundle, schedule);
   const journeyPlan = plan?.journeys.find((p) => p.journeyId === stop.journeyId);
   const select = useUI((s) => s.select);
   const setNoteDraft = useUI((s) => s.setNoteDraft);
@@ -269,6 +273,7 @@ function StopView({
           />
         </div>
       )}
+      {time && <WeatherBlock w={weather[`s${stop.id}`]} label={`forecast ${fmtTime(time.arriveAt ?? time.departAt ?? 0)}`} />}
       {whatIf && (
         <div className="space-y-2 rounded-md border border-dashed border-primary/50 bg-primary/5 p-2.5">
           <div className="hud-label text-primary">if you add it</div>
@@ -611,6 +616,8 @@ function RoadView({
   const to = bundle.stops.find((s) => s.id === sel.toId);
   const journey = bundle.journeys.find((j) => j.id === sel.journeyId);
   const eta = leg ? etaAlong(leg, sel.fraction) : null;
+  const weather = useWeather(bundle, schedule);
+  const legUrl = from && to ? directionsUrls([from, to])[0] : null;
   return (
     <div className="space-y-3">
       <Header title={eta ? `Pass here ~${fmtTime(eta)}` : "On the route"} sub={`${from?.name ?? "?"} → ${to?.name ?? "?"}${journey && bundle.journeys.length > 1 ? ` · ${journey.name}` : ""}`} />
@@ -638,6 +645,7 @@ function RoadView({
               </span>
             )}
           </div>
+          <WeatherBlock w={weather[`l${leg.fromId}-${leg.toId}`]} label="mid-leg forecast" />
         </>
       ) : (
         <p className="text-xs text-muted-foreground">{schedule.reason ?? "Set a departure time to see when you pass here."}</p>
@@ -650,6 +658,11 @@ function RoadView({
       >
         <Navigation className="size-3" /> Navigate here in Google Maps
       </a>
+      {legUrl && (
+        <a href={legUrl} target="_blank" rel="noreferrer" className="ml-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary">
+          <Navigation className="size-3" /> Open this leg in Google Maps
+        </a>
+      )}
     </div>
   );
 }
