@@ -18,3 +18,12 @@ export function formatDuration(seconds: number): string {
   const m = Math.round((seconds % 3600) / 60);
   return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m} min`;
 }
+
+/** datetime-local value in the browser's timezone. */
+export function toLocalInput(iso: string | null | undefined) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+export const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);

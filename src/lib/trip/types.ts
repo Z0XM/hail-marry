@@ -21,6 +21,7 @@ export type StopDTO = {
   dwellMin: number;
   fixedDepartAt: string | null;
   overnight: boolean;
+  costPerPerson: number | null;
   notes: string | null;
   source: "manual" | "ai";
   state: "suggested" | "accepted";
@@ -36,11 +37,65 @@ export type CarDTO = {
   fuelPricePerLitre: number;
 };
 
+export type CostExtras = {
+  foodPerPersonPerDay: number;
+  bufferPct: number;
+  lines: { label: string; amount: number; perPerson: boolean }[];
+};
+
 export type TripDTO = {
   id: number;
   name: string;
   departureAt: string | null;
   status: "planning" | "live" | "done";
+  costExtras: CostExtras;
+};
+
+export type TravellerDTO = {
+  id: number;
+  userId: number | null;
+  name: string;
+  color: string;
+  onTrip: boolean;
+  /** Legs this person is NOT on, keyed by the leg's starting anchor id. */
+  absentLegs: number[];
+};
+
+export type BookingType = "hotel" | "ticket" | "activity" | "restaurant" | "transport" | "other";
+export type PaymentStatus = "unpaid" | "paid" | "pay_at_venue" | "partial";
+
+export type BookingFileDTO = { id: number; name: string; mime: string; size: number };
+
+export type BookingDTO = {
+  id: number;
+  stopId: number | null;
+  type: BookingType;
+  title: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  /** Public visitors get only type, stop and dates; everything below is null for them. */
+  masked: boolean;
+  provider: string | null;
+  confirmationNo: string | null;
+  address: string | null;
+  phone: string | null;
+  cost: number | null;
+  costBasis: "total" | "per_person";
+  paymentStatus: PaymentStatus;
+  paidAmount: number | null;
+  guests: number[] | null;
+  notes: string | null;
+  files: BookingFileDTO[];
+};
+
+export type TimingSettings = {
+  /** "HH:MM" IST — when the crew sets off after a night's rest. */
+  dayStart: string;
+  nightStart: string;
+  nightEnd: string;
+  maxDriveHours: number;
+  minSleepHours: number;
+  trafficAware: boolean;
 };
 
 export type JourneyDTO = {
@@ -80,6 +135,10 @@ export type TripBundle = {
   journeys: JourneyDTO[];
   stops: StopDTO[];
   notes: NoteDTO[];
+  bookings: BookingDTO[];
+  /** Crew only (empty for public visitors). */
+  travellers: TravellerDTO[];
+  timing: TimingSettings;
   region: RegionDTO;
   canUndo: boolean;
   canRedo: boolean;
@@ -104,6 +163,8 @@ export type PlanSegment = {
   durationSec: number;
   optimized: boolean;
   source: "google" | "estimate";
+  /** Durations use predicted traffic at the scheduled departure. */
+  traffic?: boolean;
 };
 
 export type Detour = {

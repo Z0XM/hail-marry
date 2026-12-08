@@ -1,14 +1,16 @@
 "use client";
 
-import { ExternalLink, Loader2, MapPin, Plus, StickyNote, Trash2, TriangleAlert, X } from "lucide-react";
+import { CloudFog, ExternalLink, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { PublicUser } from "@/lib/auth/session";
-import { formatDuration, formatKm } from "@/lib/format";
+import { formatDuration, formatKm, fromLocalInput, toLocalInput } from "@/lib/format";
+import { etaAlong, fmtDate, fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
 import type { NoteDTO, StopDTO, StopKind, TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
+import { BOOKING_ICON, bookingWhen } from "./bookings-panel";
 import { NoteComposer } from "./note-composer";
 import { NoteItem } from "./note-item";
 import { useUI } from "./store";
@@ -27,7 +29,17 @@ export const KIND_LABEL: Record<StopKind, string> = {
 const mapsLink = (lat: number, lng: number, placeId?: string | null) =>
   `https://www.google.com/maps/search/?api=1&query=${lat},${lng}${placeId ? `&query_place_id=${placeId}` : ""}`;
 
-export function SelectionCard({ bundle, plan, user }: { bundle: TripBundle; plan: TripPlan | null | undefined; user: PublicUser | null }) {
+export function SelectionCard({
+  bundle,
+  plan,
+  schedule,
+  user,
+}: {
+  bundle: TripBundle;
+  plan: TripPlan | null | undefined;
+  schedule: Schedule;
+  user: PublicUser | null;
+}) {
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
   const [editing, setEditing] = useState<NoteDTO | null>(null);
@@ -37,8 +49,9 @@ export function SelectionCard({ bundle, plan, user }: { bundle: TripBundle; plan
   if (selection.kind === "place") content = <PlaceView sel={selection} user={user} bundle={bundle} />;
   if (selection.kind === "stop") {
     const stop = bundle.stops.find((s) => s.id === selection.stopId);
-    if (stop) content = <StopView stop={stop} bundle={bundle} plan={plan} user={user} onEditNote={setEditing} />;
+    if (stop) content = <StopView stop={stop} bundle={bundle} plan={plan} schedule={schedule} user={user} onEditNote={setEditing} />;
   }
+  if (selection.kind === "road") content = <RoadView sel={selection} bundle={bundle} schedule={schedule} />;
   if (selection.kind === "note") {
     const note = bundle.notes.find((n) => n.id === selection.noteId);
     if (note)
@@ -159,12 +172,14 @@ function StopView({
   stop,
   bundle,
   plan,
+  schedule,
   user,
   onEditNote,
 }: {
   stop: StopDTO;
   bundle: TripBundle;
   plan: TripPlan | null | undefined;
+  schedule: Schedule;
   user: PublicUser | null;
   onEditNote: (n: NoteDTO) => void;
 }) {
@@ -181,6 +196,10 @@ function StopView({
   const notes = bundle.notes.filter((n) => n.stopId === stop.id || (stop.placeId && n.placeId === stop.placeId));
   const crew = !!user;
   const position = journeyPlan?.sequence.indexOf(stop.id);
+  const time = schedule.stopTimes.get(stop.id);
+  const bookings = bundle.bookings.filter((b) => b.stopId === stop.id);
+  const conflicts = schedule.conflicts.filter((c) => c.stopId === stop.id && c.level !== "info");
+  const setBookingDraft = useUI((s) => s.setBookingDraft);
 
   return (
     <div className="space-y-3">
@@ -211,6 +230,19 @@ function StopView({
           <Stat label="leg" value={seg ? `${seg.index + 1}` : "—"} />
         )}
       </div>
+
+      {time && (
+        <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+          <Stat label="arrive" value={time.arriveAt != null ? fmtTime(time.arriveAt) : "start"} sub={time.arriveAt != null ? fmtDate(time.arriveAt) : undefined} />
+          <Stat label="leave" value={time.departAt != null ? fmtTime(time.departAt) : "end"} sub={time.departAt != null ? fmtDate(time.departAt) : undefined} />
+          <Stat label="day" value={`${time.day}`} sub={time.hold === "overnight" || time.hold === "hotel" ? "overnight" : time.waitMin ? `wait ${time.waitMin}m` : undefined} />
+        </div>
+      )}
+      {conflicts.map((c, i) => (
+        <div key={i} className={cn("flex items-start gap-2 rounded-md border p-2 text-xs", c.level === "error" ? "border-destructive/50 text-destructive" : "border-warning/40 text-warning")}>
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> {c.message}
+        </div>
+      ))}
 
       {crew && (
         <div className="space-y-3 rounded-md border border-border p-3">
@@ -273,6 +305,7 @@ function StopView({
               <span className="self-center text-[11px] text-muted-foreground">min</span>
             </div>
           </div>
+          <TimingControls stop={stop} last={time?.hold === "end" || time?.hold === "start"} />
           {!isAnchor && bundle.journeys.length > 1 && (
             <JourneyPicker
               bundle={bundle}
@@ -319,6 +352,35 @@ function StopView({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {(bookings.length > 0 || crew) && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="hud-label">bookings</span>
+            {crew && (
+              <Button size="xs" variant="ghost" onClick={() => setBookingDraft({ stopId: stop.id })}>
+                <Plus /> Booking
+              </Button>
+            )}
+          </div>
+          {bookings.length === 0 && <p className="text-xs text-muted-foreground">Nothing booked here.</p>}
+          {bookings.map((b) => {
+            const Icon = BOOKING_ICON[b.type];
+            return (
+              <button
+                key={b.id}
+                disabled={!crew}
+                onClick={() => setBookingDraft({ id: b.id })}
+                className="flex w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left text-xs enabled:hover:border-primary/50"
+              >
+                <Icon className="size-3.5 text-primary" />
+                <span className="truncate">{b.title}</span>
+                <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{bookingWhen(b)}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -412,6 +474,120 @@ function JourneyPicker({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+function TimingControls({ stop, last }: { stop: StopDTO; last: boolean }) {
+  const actions = useTripActions();
+  return (
+    <div className="space-y-2">
+      {!last && (
+        <div className="flex items-center justify-between">
+          <span className="text-sm">Overnight here</span>
+          <Switch checked={stop.overnight} onCheckedChange={(v) => actions.updateStop(stop.id, { overnight: v }, `${v ? "Overnight at" : "No overnight at"} ${stop.name}`)} />
+        </div>
+      )}
+      {!last && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm">Leave at</span>
+          <div className="flex items-center gap-1">
+            <input
+              type="datetime-local"
+              key={stop.fixedDepartAt ?? "none"}
+              defaultValue={toLocalInput(stop.fixedDepartAt)}
+              onBlur={(e) => {
+                const v = fromLocalInput(e.target.value);
+                if (v !== stop.fixedDepartAt) actions.updateStop(stop.id, { fixedDepartAt: v }, v ? `${stop.name}: leave at ${fmtDateTime(Date.parse(v))}` : `${stop.name}: leave time cleared`);
+              }}
+              className="h-7 rounded border border-border bg-transparent px-1.5 font-mono text-[11px]"
+              aria-label="Fixed departure"
+            />
+            {stop.fixedDepartAt && (
+              <button className="text-muted-foreground hover:text-foreground" onClick={() => actions.updateStop(stop.id, { fixedDepartAt: null }, `${stop.name}: leave time cleared`)} aria-label="Clear">
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm">Entry / ticket</span>
+        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          ₹
+          <input
+            type="number"
+            min={0}
+            key={stop.costPerPerson ?? "none"}
+            defaultValue={stop.costPerPerson ?? ""}
+            placeholder="0"
+            onBlur={(e) => {
+              const v = e.target.value.trim() === "" ? null : Math.max(0, Number(e.target.value));
+              if (v !== stop.costPerPerson && (v == null || Number.isFinite(v))) actions.updateStop(stop.id, { costPerPerson: v }, `${stop.name}: entry ₹${v ?? 0}/person`);
+            }}
+            className="h-7 w-20 rounded border border-border bg-transparent px-1.5 font-mono text-xs text-foreground"
+            aria-label="Entry cost per person"
+          />
+          / person
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RoadView({
+  sel,
+  bundle,
+  schedule,
+}: {
+  sel: Extract<NonNullable<ReturnType<typeof useUI.getState>["selection"]>, { kind: "road" }>;
+  bundle: TripBundle;
+  schedule: Schedule;
+}) {
+  const leg = schedule.journeys.find((j) => j.journeyId === sel.journeyId)?.legs.find((l) => l.fromId === sel.fromId && l.toId === sel.toId);
+  const from = bundle.stops.find((s) => s.id === sel.fromId);
+  const to = bundle.stops.find((s) => s.id === sel.toId);
+  const journey = bundle.journeys.find((j) => j.id === sel.journeyId);
+  const eta = leg ? etaAlong(leg, sel.fraction) : null;
+  return (
+    <div className="space-y-3">
+      <Header title={eta ? `Pass here ~${fmtTime(eta)}` : "On the route"} sub={`${from?.name ?? "?"} → ${to?.name ?? "?"}${journey && bundle.journeys.length > 1 ? ` · ${journey.name}` : ""}`} />
+      {leg ? (
+        <>
+          <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+            <Stat label="when" value={fmtTime(eta!)} sub={`day ${leg.day} · ${fmtDate(eta!)}`} />
+            <Stat label="from start" value={formatKm(leg.distanceMeters * sel.fraction)} sub={formatDuration(leg.durationSec * sel.fraction)} />
+            <Stat label="to next" value={formatKm(leg.distanceMeters * (1 - sel.fraction))} sub={formatDuration(leg.durationSec * (1 - sel.fraction))} />
+          </div>
+          <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            {leg.night && (
+              <span className="inline-flex items-center gap-1 text-sky-300">
+                <Moon className="size-3" /> night driving
+              </span>
+            )}
+            {leg.fog && (
+              <span className="inline-flex items-center gap-1">
+                <CloudFog className="size-3" /> fog risk
+              </span>
+            )}
+            {leg.headcount != null && (
+              <span className="inline-flex items-center gap-1">
+                <Users className="size-3" /> {leg.headcount} on this leg
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">{schedule.reason ?? "Set a departure time to see when you pass here."}</p>
+      )}
+      <a
+        href={`https://www.google.com/maps/dir/?api=1&destination=${sel.lat},${sel.lng}&travelmode=driving`}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+      >
+        <Navigation className="size-3" /> Navigate here in Google Maps
+      </a>
     </div>
   );
 }

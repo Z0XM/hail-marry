@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { toLocalInput } from "@/lib/format";
 import { api } from "@/lib/fetcher";
 import type { PlaceSummary } from "@/lib/geo/types";
 import type { CarDTO, StopDTO, TripBundle } from "@/lib/trip/types";
@@ -24,12 +25,6 @@ const toRow = (s: StopDTO): Row => ({
 });
 const blank = (): Row => ({ key: crypto.randomUUID(), place: null });
 
-/** datetime-local value in the browser's timezone. */
-function toLocalInput(iso: string | null) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
 
 const DEFAULT_CAR: Omit<CarDTO, "id"> = { name: "Our car", fuel: "petrol", tankLitres: 45, mileageKmpl: 14, reservePct: 20, fuelPricePerLitre: 105 };
 

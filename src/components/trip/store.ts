@@ -2,12 +2,19 @@
 
 import { create } from "zustand";
 import type { PlaceSummary } from "@/lib/geo/types";
+import type { BookingType } from "@/lib/trip/types";
 
 export type Selection =
   | { kind: "place"; place: PlaceSummary; allowed: boolean; loading?: boolean }
   | { kind: "stop"; stopId: number }
   | { kind: "note"; noteId: number }
+  /** A point clicked on the route: when the crew passes it. */
+  | { kind: "road"; lat: number; lng: number; journeyId: number; fromId: number; toId: number; fraction: number }
   | null;
+
+export type Panel = "stops" | "plan" | "bookings" | "costs" | "notes" | "log";
+
+export type BookingDraft = { id?: number; stopId?: number | null; type?: BookingType };
 
 type Camera = { lat: number; lng: number; zoom?: number } | { fit: { lat: number; lng: number }[] };
 
@@ -19,9 +26,12 @@ type UI = {
   setView: (v: View) => void;
   selection: Selection;
   select: (s: Selection) => void;
-  panel: "stops" | "notes" | "log";
-  setPanel: (p: UI["panel"]) => void;
-  layers: { notes: boolean; detours: boolean };
+  panel: Panel;
+  setPanel: (p: Panel) => void;
+  layers: { notes: boolean; detours: boolean; days: boolean };
+  /** Booking editor: null = closed. */
+  bookingDraft: BookingDraft | null;
+  setBookingDraft: (d: BookingDraft | null) => void;
   toggleLayer: (l: keyof UI["layers"]) => void;
   setupOpen: boolean;
   setSetupOpen: (o: boolean) => void;
@@ -54,7 +64,9 @@ export const useUI = create<UI>((set) => ({
   select: (selection) => set({ selection }),
   panel: "stops",
   setPanel: (panel) => set({ panel }),
-  layers: { notes: true, detours: true },
+  layers: { notes: true, detours: true, days: false },
+  bookingDraft: null,
+  setBookingDraft: (bookingDraft) => set({ bookingDraft }),
   toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
   setupOpen: false,
   setSetupOpen: (setupOpen) => set({ setupOpen }),

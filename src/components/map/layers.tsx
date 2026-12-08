@@ -6,11 +6,33 @@ import { Fragment, useEffect, useRef } from "react";
 import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
 import type { NoteDTO, StopDTO, TripBundle } from "@/lib/trip/types";
+import { decodePolyline, haversineMeters } from "@/lib/geo/polyline";
+import type { Schedule } from "@/lib/trip/schedule";
 import { cn } from "@/lib/utils";
 
-export function RouteLayer({ view }: { view: ViewData }) {
+export const DAY_COLORS = ["#FF6A00", "#22D3EE", "#A3E635", "#F472B6", "#FACC15", "#818CF8", "#34D399", "#FB7185"];
+
+/** How far along a leg (0–1) a clicked point is, by distance along the line. */
+function fractionAlong(encoded: string, p: { lat: number; lng: number }) {
+  const pts = decodePolyline(encoded);
+  if (pts.length < 2) return 0.5;
+  let best = 0;
+  let bestD = Infinity;
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversineMeters(pts[i - 1], pts[i]));
+  pts.forEach((q, i) => {
+    const d = haversineMeters(q, p);
+    if (d < bestD) [bestD, best] = [d, i];
+  });
+  return cum.at(-1)! > 0 ? cum[best] / cum.at(-1)! : 0.5;
+}
+
+export function RouteLayer({ view, schedule }: { view: ViewData; schedule: Schedule }) {
   const showDetours = useUI((s) => s.layers.detours);
+  const byDay = useUI((s) => s.layers.days);
   const select = useUI((s) => s.select);
+  const legDay = new Map<string, number>();
+  for (const js of schedule.journeys) for (const l of js.legs) legDay.set(`${l.fromId}-${l.toId}`, l.day);
   return (
     <>
       {view.journeys.map(({ id, color, plan }) => {
@@ -19,20 +41,33 @@ export function RouteLayer({ view }: { view: ViewData }) {
         return (
           <Fragment key={id}>
             {plan.segments.flatMap((seg) =>
-              seg.legs.map((leg, i) => (
-                <Fragment key={`${seg.index}-${i}-${leg.polyline.length}`}>
-                  <Polyline encodedPath={leg.polyline} strokeColor={color} strokeOpacity={0.16} strokeWeight={12} zIndex={5} geodesic={geodesic} />
-                  {/* Alternate brightness per leg so consecutive legs are distinguishable. */}
-                  <Polyline
-                    encodedPath={leg.polyline}
-                    strokeColor={color}
-                    strokeOpacity={seg.index % 2 ? 0.7 : 0.95}
-                    strokeWeight={4}
-                    zIndex={10}
-                    geodesic={geodesic}
-                  />
-                </Fragment>
-              )),
+              seg.legs.map((leg, i) => {
+                const day = legDay.get(`${leg.fromId}-${leg.toId}`);
+                const c = byDay && day ? DAY_COLORS[(day - 1) % DAY_COLORS.length] : color;
+                const onClick = (e: google.maps.MapMouseEvent) => {
+                  const ll = e.latLng?.toJSON();
+                  if (!ll) return;
+                  e.stop();
+                  select({ kind: "road", ...ll, journeyId: id, fromId: leg.fromId, toId: leg.toId, fraction: fractionAlong(leg.polyline, ll) });
+                };
+                return (
+                  <Fragment key={`${seg.index}-${i}-${leg.polyline.length}`}>
+                    {/* Wide, faint halo doubles as an easy click target. */}
+                    <Polyline encodedPath={leg.polyline} strokeColor={c} strokeOpacity={0.16} strokeWeight={14} zIndex={5} geodesic={geodesic} clickable onClick={onClick} />
+                    {/* Alternate brightness per leg so consecutive legs are distinguishable. */}
+                    <Polyline
+                      encodedPath={leg.polyline}
+                      strokeColor={c}
+                      strokeOpacity={seg.index % 2 ? 0.7 : 0.95}
+                      strokeWeight={4}
+                      zIndex={10}
+                      geodesic={geodesic}
+                      clickable
+                      onClick={onClick}
+                    />
+                  </Fragment>
+                );
+              }),
             )}
             {showDetours &&
               plan.detours.map((d) => (

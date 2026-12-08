@@ -1,14 +1,18 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { Command, List, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { CalendarClock, CalendarCheck, Command, IndianRupee, List, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
 import { TripMap, type MapsConfig } from "@/components/map/trip-map";
 import { Logo } from "@/components/shell/logo";
 import { UserMenu } from "@/components/shell/user-menu";
+import { BookingDialog } from "@/components/trip/booking-dialog";
+import { BookingsPanel } from "@/components/trip/bookings-panel";
 import { CommandPalette } from "@/components/trip/command-palette";
+import { CostsPanel } from "@/components/trip/costs-panel";
+import { TimelinePanel } from "@/components/trip/timeline-panel";
 import { LogPanel } from "@/components/trip/log-panel";
 import { Metrics } from "@/components/trip/metrics";
 import { NoteComposer } from "@/components/trip/note-composer";
@@ -17,13 +21,15 @@ import { PlaceSearch, resolveCoords, type PickResult } from "@/components/trip/p
 import { SelectionCard } from "@/components/trip/selection-card";
 import { SetupDialog } from "@/components/trip/setup-dialog";
 import { StopsPanel } from "@/components/trip/stops-panel";
-import { useUI } from "@/components/trip/store";
-import { usePlan, useTrip, useTripActions, useViewData, type ViewData } from "@/components/trip/use-trip";
+import { useUI, type Panel as PanelId } from "@/components/trip/store";
+import { useCosts, usePlan, useSchedule, useTrip, useTripActions, useViewData, type ViewData } from "@/components/trip/use-trip";
 import { ViewToggle } from "@/components/trip/view-toggle";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { PublicUser } from "@/lib/auth/session";
 import { api } from "@/lib/fetcher";
+import type { CostReport } from "@/lib/trip/costs";
+import type { Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +37,8 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   const { data: bundle } = useTrip();
   const { data: plan, isFetching: planFetching } = usePlan(bundle);
   const view = useViewData(bundle, plan);
+  const schedule = useSchedule(bundle, plan);
+  const costs = useCosts(bundle, plan, schedule);
   const ui = useUI();
   const actions = useTripActions();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -89,14 +97,14 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
     return () => window.removeEventListener("keydown", onKey);
   }, [ui, user, bundle, actions, focusSearch]);
 
-  const placeSel = ui.selection?.kind === "place" ? ui.selection.place : null;
+  const placeSel = ui.selection?.kind === "place" || ui.selection?.kind === "road" ? (ui.selection.kind === "place" ? ui.selection.place : ui.selection) : null;
 
   return (
     <div className="relative h-full w-full">
       <TripMap config={maps} region={bundle?.region} onClick={onMapClick}>
         {bundle && (
           <>
-            <RouteLayer view={view} />
+            <RouteLayer view={view} schedule={schedule} />
             <StopMarkers bundle={bundle} view={view} />
             <NoteMarkers notes={bundle.notes} />
           </>
@@ -153,7 +161,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
       {/* Side panel (desktop) */}
       <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
-        {bundle && <Panel bundle={bundle} view={view} user={user} />}
+        {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} />}
       </aside>
 
       {/* Side panel (mobile) */}
@@ -177,7 +185,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
               <ViewToggle bundle={bundle} className="flex-wrap" />
             </div>
           )}
-          {bundle && <Panel bundle={bundle} view={view} user={user} />}
+          {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} />}
         </SheetContent>
       </Sheet>
 
@@ -186,10 +194,11 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         <Button className="pointer-events-auto h-11 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
           <List /> Trip
         </Button>
-        {bundle?.trip && <Metrics view={view} fetching={planFetching} />}
+        {bundle?.trip && <Metrics view={view} schedule={schedule} fetching={planFetching} />}
       </footer>
 
-      {bundle && <SelectionCard bundle={bundle} plan={plan} user={user} />}
+      {bundle && <SelectionCard bundle={bundle} plan={plan} schedule={schedule} user={user} />}
+      {bundle && user && <BookingDialog bundle={bundle} />}
       {bundle && user && <SetupDialog bundle={bundle} />}
       {user && <NoteComposer listenDraft />}
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
@@ -197,33 +206,54 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   );
 }
 
-function Panel({ bundle, view, user }: { bundle: TripBundle; view: ViewData; user: PublicUser | null }) {
+function Panel({
+  bundle,
+  view,
+  user,
+  schedule,
+  costs,
+}: {
+  bundle: TripBundle;
+  view: ViewData;
+  user: PublicUser | null;
+  schedule: Schedule;
+  costs: CostReport | null;
+}) {
   const panel = useUI((s) => s.panel);
   const setPanel = useUI((s) => s.setPanel);
-  const tabs = [
+  const errors = schedule.conflicts.filter((c) => c.level === "error").length;
+  const tabs: { id: PanelId; label: string; icon: typeof List; badge?: number }[] = [
     { id: "stops", label: "Stops", icon: List },
-    { id: "notes", label: `Notes${bundle.notes.length ? ` · ${bundle.notes.length}` : ""}`, icon: StickyNote },
-    ...(user ? [{ id: "log", label: "Log", icon: ScrollText }] : []),
-  ] as const;
+    { id: "plan", label: "Plan", icon: CalendarClock, badge: errors },
+    { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: undefined },
+    ...(user ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
+    { id: "notes", label: "Notes", icon: StickyNote, badge: undefined },
+    ...(user ? [{ id: "log" as const, label: "Log", icon: ScrollText }] : []),
+  ];
+  const current = tabs.some((t) => t.id === panel) ? panel : "stops";
   return (
     <>
       <div className="flex border-b border-border">
         {tabs.map((t) => (
           <button
             key={t.id}
-            onClick={() => setPanel(t.id as "stops" | "notes" | "log")}
+            onClick={() => setPanel(t.id)}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 border-b-2 py-2.5 font-mono text-[11px] uppercase tracking-wider",
-              panel === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              "relative flex flex-1 flex-col items-center justify-center gap-0.5 border-b-2 py-1.5 font-mono text-[9px] uppercase tracking-wider",
+              current === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             <t.icon className="size-3.5" /> {t.label}
+            {!!t.badge && <span className="absolute right-1.5 top-1 size-1.5 rounded-full bg-destructive" />}
           </button>
         ))}
       </div>
-      {panel === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
-      {panel === "notes" && <NotesPanel bundle={bundle} user={user} />}
-      {panel === "log" && user && <LogPanel bundle={bundle} />}
+      {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
+      {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
+      {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}
+      {current === "costs" && user && bundle.trip && <CostsPanel bundle={bundle} report={costs} />}
+      {current === "notes" && <NotesPanel bundle={bundle} user={user} />}
+      {current === "log" && user && <LogPanel bundle={bundle} />}
     </>
   );
 }

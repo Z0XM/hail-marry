@@ -8,12 +8,19 @@ import { HttpError } from "@/lib/auth/session";
  * Tables whose rows can be undone/redone. All have a serial `id` primary key.
  * Order matters: parents before children so foreign keys are satisfied on restore.
  */
-const TABLES = { cars: schema.cars, trips: schema.trips, journeys: schema.journeys, stops: schema.stops } as const;
+const TABLES = {
+  cars: schema.cars,
+  trips: schema.trips,
+  journeys: schema.journeys,
+  stops: schema.stops,
+  travellers: schema.travellers,
+  bookings: schema.bookings,
+} as const;
 type TableName = keyof typeof TABLES;
 type Row = { id: number } & Record<string, unknown>;
 export type Snapshot = Partial<Record<TableName, Row[]>>;
 
-const DATE_FIELDS = new Set(["createdAt", "updatedAt", "fixedDepartAt", "departureAt"]);
+const DATE_FIELDS = new Set(["createdAt", "updatedAt", "fixedDepartAt", "departureAt", "startsAt", "endsAt"]);
 
 function revive(row: Row): Row {
   const out: Row = { ...row };

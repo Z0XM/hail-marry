@@ -7,7 +7,10 @@ import { regionBounds } from "@/lib/geo/region";
 import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
 import { bestJourneyFor } from "./planner";
-import type { CarDTO, JourneyDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
+import { loadBookings } from "./bookings";
+import { DEFAULT_EXTRAS } from "./costs";
+import { loadTravellers } from "./crew";
+import type { CarDTO, CostExtras, JourneyDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -28,6 +31,7 @@ export const toStopDTO = (s: Stop): StopDTO => ({
   dwellMin: s.dwellMin,
   fixedDepartAt: iso(s.fixedDepartAt),
   overnight: s.overnight,
+  costPerPerson: s.costPerPerson,
   notes: s.notes,
   source: s.source,
   state: s.state,
@@ -37,7 +41,13 @@ export const toJourneyDTO = (j: Journey): JourneyDTO => ({ id: j.id, name: j.nam
 export async function loadJourneys(db: DB, tripId: number) {
   return db.select().from(schema.journeys).where(eq(schema.journeys.tripId, tripId)).orderBy(asc(schema.journeys.order), asc(schema.journeys.id));
 }
-const toTripDTO = (t: Trip): TripDTO => ({ id: t.id, name: t.name, departureAt: iso(t.departureAt), status: t.status });
+const toTripDTO = (t: Trip): TripDTO => ({
+  id: t.id,
+  name: t.name,
+  departureAt: iso(t.departureAt),
+  status: t.status,
+  costExtras: { ...DEFAULT_EXTRAS, ...((t.costExtras as Partial<CostExtras> | null) ?? {}) },
+});
 
 export async function getActiveTrip(db: DB): Promise<Trip | null> {
   const [trip] = await db
@@ -67,11 +77,13 @@ export async function loadStops(db: DB, tripId: number) {
 /** Everything the map screen needs, filtered for the viewer. */
 export async function getBundle(viewer: User | null): Promise<TripBundle> {
   const db = await getDb();
-  const region = await getRegion();
+  const [region, timing] = await Promise.all([getRegion(), getSetting("timing")]);
   const trip = await getActiveTrip(db);
-  if (!trip) return { trip: null, car: null, journeys: [], stops: [], notes: [], region, canUndo: false, canRedo: false };
+  if (!trip) {
+    return { trip: null, car: null, journeys: [], stops: [], notes: [], bookings: [], travellers: [], timing, region, canUndo: false, canRedo: false };
+  }
 
-  const [journeys, stops, car, notes, changes] = await Promise.all([
+  const [journeys, stops, car, notes, changes, bookings, travellers] = await Promise.all([
     loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0]) : null,
@@ -79,6 +91,8 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     viewer
       ? db.select({ undone: schema.changes.undone }).from(schema.changes).where(eq(schema.changes.tripId, trip.id))
       : [],
+    loadBookings(db, trip.id, viewer),
+    viewer ? loadTravellers(db, trip.id) : [],
   ]);
 
   return {
@@ -88,6 +102,9 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     // Public visitors don't see AI suggestions that the crew hasn't accepted.
     stops: stops.filter((s) => viewer || s.state === "accepted").map(toStopDTO),
     notes,
+    bookings,
+    travellers,
+    timing,
     region,
     canUndo: changes.some((c) => !c.undone),
     canRedo: changes.some((c) => c.undone),
@@ -288,7 +305,10 @@ export async function addStop(user: User, input: StopInput, viaAi = false) {
 }
 
 export type StopPatch = Partial<
-  Pick<Stop, "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "overnight" | "segment" | "orderLocked" | "state" | "journeyId">
+  Pick<
+    Stop,
+    "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "overnight" | "segment" | "orderLocked" | "state" | "journeyId" | "costPerPerson"
+  >
 > & { fixedDepartAt?: Date | null };
 
 function describe(stop: Stop, patch: StopPatch): string {
@@ -297,6 +317,9 @@ function describe(stop: Stop, patch: StopPatch): string {
   if (patch.state === "accepted") return `Accepted ${stop.name}`;
   if (patch.dwellMin !== undefined) return `Set ${stop.name} stay to ${patch.dwellMin} min`;
   if (patch.journeyId !== undefined) return `Moved ${stop.name} to another journey`;
+  if (patch.overnight !== undefined) return `${patch.overnight ? "Overnight at" : "No overnight at"} ${stop.name}`;
+  if (patch.fixedDepartAt !== undefined) return patch.fixedDepartAt ? `Fixed departure from ${stop.name}` : `Cleared fixed departure from ${stop.name}`;
+  if (patch.costPerPerson !== undefined) return `Set entry cost at ${stop.name}`;
   return `Edited ${stop.name}`;
 }
 
@@ -372,5 +395,20 @@ export async function setSegmentOrder(user: User, segment: number, orderedIds: n
     summary: orderedIds ? `Pinned stop order on leg ${segment + 1}` : `Auto-ordering leg ${segment + 1}`,
     before: { stops: before as never },
     after: { stops: after as never },
+  });
+}
+
+/** Cost panel inputs (food/day, buffer, extra lines). */
+export async function saveCostExtras(user: User, extras: CostExtras) {
+  const db = await getDb();
+  const trip = await requireActiveTrip(db);
+  const [after] = await db.update(schema.trips).set({ costExtras: extras, updatedAt: new Date() }).where(eq(schema.trips.id, trip.id)).returning();
+  await recordChange(db, {
+    tripId: trip.id,
+    userId: user.id,
+    action: "cost_extras",
+    summary: "Updated cost estimates",
+    before: { trips: [trip] as never },
+    after: { trips: [after] as never },
   });
 }

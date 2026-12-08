@@ -169,3 +169,40 @@ export function bestJourneyFor(point: LatLng, journeys: JourneyDTO[], stops: Sto
   }
   return best ?? journeys[0]?.id ?? null;
 }
+
+/**
+ * Second pass: re-time each leg group with predicted traffic at its scheduled departure.
+ * Keeps the visiting order from the first pass; one Routes call per leg group (cached per hour).
+ */
+export async function applyTraffic(plan: TripPlan, stops: StopDTO[], departures: Map<string, number>): Promise<TripPlan> {
+  const byId = new Map(stops.map((s) => [s.id, s]));
+  const journeys = await Promise.all(
+    plan.journeys.map(async (p) => {
+      if (!p.ready) return p;
+      const segments = await Promise.all(
+        p.segments.map(async (sg) => {
+          const dep = departures.get(`${p.journeyId}:${sg.index}`);
+          const from = byId.get(sg.fromAnchorId);
+          const to = byId.get(sg.toAnchorId);
+          if (!dep || !from || !to || sg.source !== "google") return sg;
+          try {
+            const mids = sg.stopIds.map((id) => byId.get(id)!);
+            const r = await computeRoute(from, to, mids, false, dep);
+            if (r.legs.length !== sg.legs.length) return sg;
+            return {
+              ...sg,
+              durationSec: r.durationSec,
+              legs: sg.legs.map((l, i) => ({ ...l, durationSec: r.legs[i].durationSec })),
+              traffic: true,
+            };
+          } catch {
+            return sg;
+          }
+        }),
+      );
+      const driveSec = segments.reduce((t, s) => t + s.durationSec, 0);
+      return { ...p, segments, totals: { ...p.totals, driveSec } };
+    }),
+  );
+  return { journeys };
+}

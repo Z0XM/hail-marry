@@ -4,7 +4,7 @@ A self-hosted, map-first web app to plan, run and live-track a road trip (first 
 
 - **URL:** https://trip.z0xm.com
 - **Hosting:** Hostinger VM (4 GB RAM), deployed with Dokploy
-- **Status:** Phase 1 and Phase 2 built and deployed, plus separate journeys (going / return / more) with a view toggle. Next: Phase 3 (timing & bookings).
+- **Status:** Phases 1–3 built and deployed (plus separate journeys). Next: Phase 4 (live tracking).
 
 ---
 
@@ -100,8 +100,8 @@ stops        id, trip_id, journey_id, name, lat, lng, place_id,
              enabled, priority(primary|secondary), segment, order,
              dwell_min, fixed_depart_at, overnight, notes,
              source(manual|ai), state(suggested|accepted)
-travellers   id, trip_id, user_id?, name          -- a user account, or a name-only guest
-traveller_legs id, traveller_id, from_stop_id, to_stop_id   -- anchor→anchor range; several = leave & rejoin
+travellers   id, trip_id, user_id?, name, on_trip, absent_legs(jsonb: leg start-anchor ids)
+                                             -- a user account (auto-synced) or a name-only guest
 cars         id, name, fuel(petrol|diesel|cng|ev), tank_l, mileage_kmpl, reserve_pct
 geo_cache    key, kind, payload(jsonb), expires_at
 api_usage    date, sku, calls
@@ -166,7 +166,7 @@ place_notes  place_key(place_id or rounded lat,lng), content(jsonb), sources(jso
 - In **Admin → Crew** the admin picks who is on the trip and **which legs they are on**. A leg is the stretch between two main cities (anchors), across every journey.
   - A grid: rows are people, columns are legs (`Pune→Udaipur`, `Udaipur→Delhi`, `Delhi→Pune`…), with a tick in each cell. Example: A→B 3 people, B→C 5, C→D 4.
   - Quick actions: "whole trip", "joins at …", "leaves at …".
-  - Stored as anchor-to-anchor ranges, so the ticks survive when stops between anchors change. If an anchor is deleted, the range snaps to the nearest one and a warning is shown.
+  - Stored as the legs a person *skips*, keyed by the city the leg starts from. New legs default to "on", and changing stops between cities never loses the ticks.
 - Where it shows up: headcount on each leg in the timeline and on the map ("👥 5"), a booking's guests default to who is present that night, and the live view marks members who are not on the current leg as "not on this leg".
 - Every edit goes into the change log/undo.
 
@@ -326,6 +326,7 @@ Each phase ends with a deploy to `trip.z0xm.com`.
 | 1 | **Foundation** | Next.js app, theme, Postgres + Drizzle, auth (admin + members), Admin user management, dark Google map, Dockerfile, Dokploy deploy |
 | 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, crew notes (stops/places/map points, visibility, notes layer & panel), toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
 | 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings, **crew by leg** (who is on which leg, guests), **cost analytics** (trip total, per-head and per-person split by leg) |
+| 3 ✓ | *built:* IST timeline per day, overnight / fixed-departure / hotel check-out / ticket-slot holds, max-drive-per-day, night & fog flags, click-route ETA, colour-by-day, optional traffic-aware times (admin toggle), bookings + attachments (in Postgres), crew grid, per-head costs | |
 | 4 | **Live** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual |
 | 5 | **Road-trip tools** | Fuel planner + next pump, nearby search (parking/food/washroom), weather at arrival, Drive Mode, Open-in-Google-Maps |
 | 6 | **AI co-pilot** | Chat dock, tools, AI suggestion markers, preview diffs, model switch, usage caps & dashboard, place notes (generate/cache/regenerate, bulk via Batches), booking extraction from email/PDF |

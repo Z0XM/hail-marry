@@ -166,15 +166,19 @@ export async function computeRoute(
   destination: LatLng,
   intermediates: LatLng[],
   optimize: boolean,
+  /** Predicted-traffic durations for this departure (rounded to the hour; future times only). */
+  departAt?: number,
 ): Promise<RouteResult> {
+  const hour = departAt && departAt > Date.now() + 60_000 ? Math.ceil(departAt / 3600_000) * 3600_000 : null;
   const key = {
     o: [round(origin.lat), round(origin.lng)],
     d: [round(destination.lat), round(destination.lng)],
     i: intermediates.map((p) => [round(p.lat), round(p.lng)]),
     optimize: optimize && intermediates.length > 1,
+    ...(hour ? { t: hour } : {}),
   };
   if (!hasGoogle()) return estimateRoute(origin, destination, intermediates, key.optimize);
-  const sku = key.optimize ? "routes.compute.optimized" : "routes.compute";
+  const sku = hour ? "routes.compute.traffic" : key.optimize ? "routes.compute.optimized" : "routes.compute";
   return cached("route", key, 7 * DAY, sku, async () => {
     const r = await gfetch<RoutesResp>("https://routes.googleapis.com/directions/v2:computeRoutes", {
       method: "POST",
@@ -186,7 +190,8 @@ export async function computeRoute(
         destination: ll(destination),
         intermediates: intermediates.map(ll),
         travelMode: "DRIVE",
-        routingPreference: "TRAFFIC_UNAWARE",
+        routingPreference: hour ? "TRAFFIC_AWARE" : "TRAFFIC_UNAWARE",
+        ...(hour ? { departureTime: new Date(hour).toISOString() } : {}),
         optimizeWaypointOrder: key.optimize,
         regionCode: "IN",
         units: "METRIC",

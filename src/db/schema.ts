@@ -1,5 +1,6 @@
 import {
   boolean,
+  customType,
   doublePrecision,
   index,
   integer,
@@ -12,6 +13,11 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (v) => (Buffer.isBuffer(v) ? v : Buffer.from(v)),
+});
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -62,6 +68,8 @@ export const trips = pgTable("trips", {
   carId: integer("car_id").references(() => cars.id, { onDelete: "set null" }),
   status: tripStatusEnum("status").notNull().default("planning"),
   active: boolean("active").notNull().default(false),
+  /** Cost panel inputs: food per person per day, buffer %, extra lines. */
+  costExtras: jsonb("cost_extras"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
@@ -126,6 +134,8 @@ export const stops = pgTable(
     dwellMin: integer("dwell_min").notNull().default(30),
     fixedDepartAt: ts("fixed_depart_at"),
     overnight: boolean("overnight").notNull().default(false),
+    /** Entry/ticket estimate per person (₹), used when no booking covers it. */
+    costPerPerson: doublePrecision("cost_per_person"),
     notes: text("notes"),
     details: jsonb("details"),
     source: stopSourceEnum("source").notNull().default("manual"),
@@ -246,7 +256,83 @@ export const userNotes = pgTable(
   (t) => [index("user_notes_trip_idx").on(t.tripId)],
 );
 
+/**
+ * People on the trip: a user account (synced automatically) or a name-only guest.
+ * `absentLegs` lists legs they are NOT on, each keyed by the id of the anchor the leg starts at,
+ * so new legs default to "present" and edits to stops in between never lose the ticks.
+ */
+export const travellers = pgTable(
+  "travellers",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    onTrip: boolean("on_trip").notNull().default(true),
+    absentLegs: jsonb("absent_legs").$type<number[]>().notNull().default([]),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("travellers_trip_idx").on(t.tripId), uniqueIndex("travellers_trip_user").on(t.tripId, t.userId)],
+);
+
+export const bookingTypeEnum = pgEnum("booking_type", ["hotel", "ticket", "activity", "restaurant", "transport", "other"]);
+export const paymentStatusEnum = pgEnum("payment_status", ["unpaid", "paid", "pay_at_venue", "partial"]);
+export const costBasisEnum = pgEnum("cost_basis", ["total", "per_person"]);
+
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    stopId: integer("stop_id").references(() => stops.id, { onDelete: "set null" }),
+    type: bookingTypeEnum("type").notNull().default("other"),
+    title: text("title").notNull(),
+    provider: text("provider"),
+    confirmationNo: text("confirmation_no"),
+    /** Hotel: check-in. Ticket/activity: slot start. */
+    startsAt: ts("starts_at"),
+    /** Hotel: check-out. Ticket/activity: slot end. */
+    endsAt: ts("ends_at"),
+    address: text("address"),
+    phone: text("phone"),
+    cost: doublePrecision("cost"),
+    costBasis: costBasisEnum("cost_basis").notNull().default("total"),
+    paymentStatus: paymentStatusEnum("payment_status").notNull().default("unpaid"),
+    paidAmount: doublePrecision("paid_amount"),
+    /** Traveller ids; null = whoever is on that leg. */
+    guests: jsonb("guests").$type<number[] | null>(),
+    notes: text("notes"),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("bookings_trip_idx").on(t.tripId)],
+);
+
+/** Booking attachments (PDF / screenshots), kept in Postgres — small files, one less volume to back up. */
+export const bookingFiles = pgTable(
+  "booking_files",
+  {
+    id: serial("id").primaryKey(),
+    bookingId: integer("booking_id")
+      .notNull()
+      .references(() => bookings.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    mime: text("mime").notNull(),
+    size: integer("size").notNull(),
+    data: bytea("data").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("booking_files_booking_idx").on(t.bookingId)],
+);
+
 export type User = typeof users.$inferSelect;
+export type Traveller = typeof travellers.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
 export type UserNote = typeof userNotes.$inferSelect;
 export type Trip = typeof trips.$inferSelect;
 export type Stop = typeof stops.$inferSelect;

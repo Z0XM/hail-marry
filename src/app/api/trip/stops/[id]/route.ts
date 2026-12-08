@@ -12,6 +12,7 @@ const patch = z.object({
   dwellMin: z.number().int().min(0).max(4320).optional(),
   notes: z.string().max(2000).nullable().optional(),
   overnight: z.boolean().optional(),
+  costPerPerson: z.number().min(0).max(1_000_000).nullable().optional(),
   segment: z.number().int().min(0).nullable().optional(),
   journeyId: z.number().int().optional(),
   state: z.enum(["suggested", "accepted"]).optional(),

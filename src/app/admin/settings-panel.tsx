@@ -5,9 +5,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/fetcher";
+import type { TimingSettings } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 
-type Settings = { region_states: string[]; available_states: string[] };
+type Settings = { region_states: string[]; available_states: string[]; timing: TimingSettings };
 type Usage = { rows: { day: string; sku: string; calls: number; cacheHits: number }[] };
 
 export function RegionPanel() {
@@ -58,6 +61,7 @@ export function RegionPanel() {
 const SKU_LABEL: Record<string, string> = {
   "routes.compute": "Routes",
   "routes.compute.optimized": "Routes (optimised order)",
+  "routes.compute.traffic": "Routes (with traffic)",
   "places.autocomplete": "Place autocomplete",
   "places.details": "Place details",
   geocode: "Geocoding",
@@ -105,5 +109,61 @@ export function UsagePanel() {
         </table>
       )}
     </section>
+  );
+}
+
+export function TimingPanel() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/admin/settings") });
+  const [draft, setDraft] = useState<TimingSettings | null>(null);
+  const t = draft ?? data?.timing;
+  const save = useMutation({
+    mutationFn: () => api("/api/admin/settings", { method: "PUT", json: { timing: t } }),
+    onSuccess: () => {
+      toast.success("Timing rules saved");
+      setDraft(null);
+      qc.invalidateQueries({ queryKey: ["settings"] });
+      qc.invalidateQueries({ queryKey: ["trip"] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  if (!t) return null;
+  const set = <K extends keyof TimingSettings>(k: K, v: TimingSettings[K]) => setDraft({ ...t, [k]: v });
+  return (
+    <section className="hud p-4">
+      <h2 className="font-mono text-sm font-semibold tracking-wider">TIMING RULES</h2>
+      <p className="mb-3 text-xs text-muted-foreground">Used by the day-by-day plan. All times IST.</p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Num label="Set off after a night at" type="time" value={t.dayStart} onChange={(v) => set("dayStart", v)} />
+        <Num label="Night driving from" type="time" value={t.nightStart} onChange={(v) => set("nightStart", v)} />
+        <Num label="Night driving until" type="time" value={t.nightEnd} onChange={(v) => set("nightEnd", v)} />
+        <Num label="Max driving per day (h)" type="number" value={String(t.maxDriveHours)} onChange={(v) => set("maxDriveHours", Number(v) || 1)} />
+        <Num label="Min sleep before setting off (h)" type="number" value={String(t.minSleepHours)} onChange={(v) => set("minSleepHours", Number(v) || 0)} />
+      </div>
+      <div className="mt-4 flex items-start justify-between gap-4 rounded-md border border-border p-3">
+        <div>
+          <div className="text-sm">Traffic-aware drive times</div>
+          <p className="text-xs text-muted-foreground">
+            Uses Google&apos;s predicted traffic at each leg&apos;s planned departure. One extra Routes call per leg group, cached per hour of departure.
+            Billed at the higher Routes (Pro) rate — about 5k free calls a month.
+          </p>
+        </div>
+        <Switch checked={t.trafficAware} onCheckedChange={(v) => set("trafficAware", v)} />
+      </div>
+      <div className="mt-3 flex justify-end">
+        <Button size="sm" disabled={!draft || save.isPending} onClick={() => save.mutate()}>
+          Save timing
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Num({ label, value, onChange, type }: { label: string; value: string; onChange: (v: string) => void; type: "time" | "number" }) {
+  return (
+    <label className="space-y-1">
+      <span className="hud-label">{label}</span>
+      <Input type={type} value={value} min={0} max={24} step={type === "number" ? 0.5 : undefined} onChange={(e) => onChange(e.target.value)} />
+    </label>
   );
 }

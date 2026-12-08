@@ -1,11 +1,15 @@
 "use client";
 
-import { Fuel, MapPinned, Route, Timer, TriangleAlert } from "lucide-react";
+import { CalendarDays, Fuel, MapPinned, Route, Timer, TriangleAlert } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDuration, formatKm } from "@/lib/format";
+import { fmtDateTime, type Schedule } from "@/lib/trip/schedule";
 import type { ViewData } from "./use-trip";
 
-export function Metrics({ view, fetching }: { view: ViewData; fetching: boolean }) {
+export function Metrics({ view, schedule, fetching }: { view: ViewData; schedule: Schedule; fetching: boolean }) {
+  const shown = schedule.journeys.filter((j) => view.visibleIds.has(j.journeyId));
+  const days = shown.length ? new Set(shown.flatMap((j) => [...j.legs.map((l) => l.day), ...j.stops.map((s) => s.day)])) : null;
+  const end = shown.at(-1)?.endAt;
   const t = view.totals;
   const label = view.journeys.length === 1 ? view.journeys[0].name : "whole trip";
   return (
@@ -17,6 +21,12 @@ export function Metrics({ view, fetching }: { view: ViewData; fetching: boolean 
       <Metric icon={<Route className="size-3.5" />} label="distance" value={t ? formatKm(t.distanceMeters) : "—"} />
       <Metric icon={<Timer className="size-3.5" />} label="driving" value={t ? formatDuration(t.driveSec) : "—"} />
       <Metric icon={<MapPinned className="size-3.5" />} label="stops" value={t ? `${t.stops}` : "—"} sub={t ? `${formatDuration(t.dwellMin * 60)} at stops` : undefined} />
+      <Metric
+        icon={<CalendarDays className="size-3.5" />}
+        label="days"
+        value={days ? `${Math.max(...days) - Math.min(...days) + 1}` : "—"}
+        sub={end ? `arrive ${fmtDateTime(end)}` : undefined}
+      />
       <Metric
         icon={<Fuel className="size-3.5" />}
         label="fuel"
