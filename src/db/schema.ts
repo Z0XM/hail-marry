@@ -1,0 +1,196 @@
+import {
+  boolean,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+
+export const roleEnum = pgEnum("role", ["admin", "member"]);
+export const sharingEnum = pgEnum("sharing", ["on", "paused", "fuzzed"]);
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  username: text("username").notNull().unique(),
+  name: text("name").notNull(),
+  /** null for the admin account, whose password lives in ADMIN_PASSWORD. */
+  passwordHash: text("password_hash"),
+  role: roleEnum("role").notNull().default("member"),
+  color: text("color").notNull().default("#FF6A00"),
+  sharing: sharingEnum("sharing").notNull().default("on"),
+  /** Bumped on password reset to invalidate existing sessions. */
+  sessionVersion: integer("session_version").notNull().default(1),
+  disabled: boolean("disabled").notNull().default(false),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  lastSeenAt: ts("last_seen_at"),
+});
+
+/** Free-form app settings: ai_model, ai_effort, ai_daily_cap, … */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const fuelEnum = pgEnum("fuel", ["petrol", "diesel", "cng", "ev"]);
+
+export const cars = pgTable("cars", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  fuel: fuelEnum("fuel").notNull().default("petrol"),
+  tankLitres: doublePrecision("tank_litres").notNull().default(45),
+  mileageKmpl: doublePrecision("mileage_kmpl").notNull().default(14),
+  reservePct: integer("reserve_pct").notNull().default(20),
+  fuelPricePerLitre: doublePrecision("fuel_price_per_litre").notNull().default(105),
+});
+
+export const tripStatusEnum = pgEnum("trip_status", ["planning", "live", "done"]);
+
+export const trips = pgTable("trips", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  departureAt: ts("departure_at"),
+  carId: integer("car_id").references(() => cars.id, { onDelete: "set null" }),
+  status: tripStatusEnum("status").notNull().default("planning"),
+  active: boolean("active").notNull().default(false),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const stopKindEnum = pgEnum("stop_kind", [
+  "anchor",
+  "visit",
+  "hotel",
+  "meal",
+  "fuel",
+  "rest",
+  "custom",
+]);
+export const priorityEnum = pgEnum("priority", ["primary", "secondary"]);
+export const stopSourceEnum = pgEnum("stop_source", ["manual", "ai"]);
+export const stopStateEnum = pgEnum("stop_state", ["suggested", "accepted"]);
+
+export const stops = pgTable(
+  "stops",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    address: text("address"),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    placeId: text("place_id"),
+    kind: stopKindEnum("kind").notNull().default("visit"),
+    enabled: boolean("enabled").notNull().default(true),
+    priority: priorityEnum("priority").notNull().default("primary"),
+    /** Anchors are ordered by `order`; other stops get their segment from routing. */
+    order: integer("order").notNull().default(0),
+    /** User pinned the order manually; optimiser must not move it. */
+    orderLocked: boolean("order_locked").notNull().default(false),
+    dwellMin: integer("dwell_min").notNull().default(30),
+    fixedDepartAt: ts("fixed_depart_at"),
+    overnight: boolean("overnight").notNull().default(false),
+    notes: text("notes"),
+    details: jsonb("details"),
+    source: stopSourceEnum("source").notNull().default("manual"),
+    state: stopStateEnum("state").notNull().default("accepted"),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("stops_trip_idx").on(t.tripId)],
+);
+
+export const locations = pgTable(
+  "locations",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    accuracy: doublePrecision("accuracy"),
+    speed: doublePrecision("speed"),
+    heading: doublePrecision("heading"),
+    battery: doublePrecision("battery"),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [index("locations_user_time_idx").on(t.userId, t.recordedAt)],
+);
+
+/** Server-side cache for Google / weather responses. */
+export const geoCache = pgTable(
+  "geo_cache",
+  {
+    key: text("key").primaryKey(),
+    kind: text("kind").notNull(),
+    payload: jsonb("payload").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("geo_cache_expires_idx").on(t.expiresAt)],
+);
+
+/** Calls per external SKU per day, to watch free-tier limits. */
+export const apiUsage = pgTable(
+  "api_usage",
+  {
+    day: text("day").notNull(),
+    sku: text("sku").notNull(),
+    calls: integer("calls").notNull().default(0),
+    cacheHits: integer("cache_hits").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.sku] })],
+);
+
+/** Audit log + undo stack for trip edits (by humans or the AI). */
+export const changes = pgTable(
+  "changes",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    viaAi: boolean("via_ai").notNull().default(false),
+    action: text("action").notNull(),
+    summary: text("summary").notNull(),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    undone: boolean("undone").notNull().default(false),
+    at: ts("at").notNull().defaultNow(),
+  },
+  (t) => [index("changes_trip_idx").on(t.tripId, t.at)],
+);
+
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    model: text("model").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    costMicroUsd: integer("cost_micro_usd").notNull().default(0),
+  },
+  (t) => [uniqueIndex("ai_usage_user_day_model").on(t.userId, t.day, t.model)],
+);
+
+export type User = typeof users.$inferSelect;
+export type Trip = typeof trips.$inferSelect;
+export type Stop = typeof stops.$inferSelect;
+export type Car = typeof cars.$inferSelect;
