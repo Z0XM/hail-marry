@@ -1,4 +1,4 @@
-# Deploying Trip Control on Dokploy
+# Deploying Hail Marry on Dokploy
 
 Target: `https://trip.z0xm.com` on the Hostinger VM.
 
@@ -33,7 +33,7 @@ Add an **A record**: `trip` → your VM's public IP (in the z0xm.com DNS zone).
 Go to `/login`, username **admin**, password = `ADMIN_PASSWORD`. Open **Admin console** from the user menu to create crew accounts; each gets a readable password shown once.
 
 ## 5. Google Maps Platform setup
-1. console.cloud.google.com → new project `trip-control`.
+1. console.cloud.google.com → new project `hail-marry`.
 2. **Billing** → link a billing account (card required; use an Indian billing address for India pricing).
 3. **APIs & Services → Library**, enable: *Maps JavaScript API*, *Routes API*, *Places API (New)*, *Geocoding API*.
 4. **Google Maps Platform → Map management → Create Map ID**: type *JavaScript*, *Vector*. Copy the Map ID → `GOOGLE_MAP_ID`. (Optional: attach a dark/orange style; the app already requests the dark colour scheme.)

@@ -9,7 +9,7 @@ export function Logo({ compact = false }: { compact?: boolean }) {
       </span>
       {!compact && (
         <span className="font-mono text-sm font-semibold tracking-[0.2em]">
-          TRIP<span className="text-primary">·</span>CONTROL
+          HAIL<span className="text-primary">·</span>MARRY
         </span>
       )}
     </Link>

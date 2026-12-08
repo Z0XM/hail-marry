@@ -1,4 +1,4 @@
-# Trip Control — Project Plan
+# Hail Marry — Project Plan
 
 A self-hosted, map-first web app to plan, run and live-track a road trip (first use: Pune → Udaipur → Delhi → Pune), with a built-in AI co-pilot.
 
@@ -43,7 +43,7 @@ The whole trip state is a few KB and fits in every AI request. With prompt cachi
 ## 3. Google Maps Platform — setup & cost
 
 ### What you (the owner) need to do
-1. **Create a GCP project** at console.cloud.google.com (e.g. `trip-control`).
+1. **Create a GCP project** at console.cloud.google.com (e.g. `hail-marry`).
 2. **Enable billing** — a card is required even though usage should stay free. Use an Indian billing address to get India pricing (much larger free caps).
 3. **Enable these APIs:** Maps JavaScript API, Routes API, Places API (New), Geocoding API.
 4. **Create a Map ID** (Maps Management → Map styles): vector, JavaScript. I'll provide the dark/orange style JSON to paste in.
@@ -213,7 +213,7 @@ Prioritised into **P1** (fold into v1), **P2** (soon after) and **P3** (nice to 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ ◉ TRIP CONTROL   Pune → Udaipur → Delhi → Pune   ▓▓▓▓░░░ 42%   [⌘K] [👤] │  ← top bar / mission header
+│ ◉ HAIL MARRY     Pune → Udaipur → Delhi → Pune   ▓▓▓▓░░░ 42%   [⌘K] [👤] │  ← top bar / mission header
 ├──────────┬───────────────────────────────────────────────────┬───────────┤
 │ STOPS    │                                                   │ AI        │
 │ ▸ Day 1  │                                                   │ CO-PILOT  │

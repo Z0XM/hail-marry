@@ -1,4 +1,4 @@
-# Trip Control
+# Hail Marry
 
 Map-first road-trip planner and live tracker with an AI co-pilot. Self-hosted at `trip.z0xm.com`.
 

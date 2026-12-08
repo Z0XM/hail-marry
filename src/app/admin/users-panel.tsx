@@ -171,7 +171,7 @@ export function UsersPanel({ currentUserId }: { currentUserId: number }) {
               onClick={() => {
                 if (!revealed) return;
                 navigator.clipboard.writeText(
-                  `Trip Control — https://trip.z0xm.com\nuser: ${revealed.username}\npass: ${revealed.password}`,
+                  `Hail Marry — https://trip.z0xm.com\nuser: ${revealed.username}\npass: ${revealed.password}`,
                 );
                 toast.success("Copied");
               }}
