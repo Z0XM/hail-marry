@@ -100,6 +100,8 @@ stops        id, trip_id, journey_id, name, lat, lng, place_id,
              enabled, priority(primary|secondary), segment, order,
              dwell_min, fixed_depart_at, overnight, notes,
              source(manual|ai), state(suggested|accepted)
+travellers   id, trip_id, user_id?, name          -- a user account, or a name-only guest
+traveller_legs id, traveller_id, from_stop_id, to_stop_id   -- anchor→anchor range; several = leave & rejoin
 cars         id, name, fuel(petrol|diesel|cng|ev), tank_l, mileage_kmpl, reserve_pct
 geo_cache    key, kind, payload(jsonb), expires_at
 api_usage    date, sku, calls
@@ -158,6 +160,30 @@ place_notes  place_key(place_id or rounded lat,lng), content(jsonb), sources(jso
   - conflicts are flagged, e.g. "ETA 21:40 but check-in desk closes 21:00", "slot 10:00 but you arrive 10:45".
 - Editing a booking updates the schedule immediately; every edit goes into the change log/undo.
 - **Privacy:** public visitors see only "Hotel · Udaipur · 2 nights". Confirmation numbers, costs, phones and files are crew-only.
+
+### 5.2b Crew: who is on which leg
+- Every user the admin creates counts as part of the trip by default, travelling the whole route. The admin can also add **name-only guests**: people who travel along but have no account.
+- In **Admin → Crew** the admin picks who is on the trip and **which legs they are on**. A leg is the stretch between two main cities (anchors), across every journey.
+  - A grid: rows are people, columns are legs (`Pune→Udaipur`, `Udaipur→Delhi`, `Delhi→Pune`…), with a tick in each cell. Example: A→B 3 people, B→C 5, C→D 4.
+  - Quick actions: "whole trip", "joins at …", "leaves at …".
+  - Stored as anchor-to-anchor ranges, so the ticks survive when stops between anchors change. If an anchor is deleted, the range snaps to the nearest one and a warning is shown.
+- Where it shows up: headcount on each leg in the timeline and on the map ("👥 5"), a booking's guests default to who is present that night, and the live view marks members who are not on the current leg as "not on this leg".
+- Every edit goes into the change log/undo.
+
+### 5.2c Cost analytics (per-head estimate)
+- A **Costs** panel giving an approximate cost of the whole trip, from the estimates the app already has:
+  - **Fuel**, from each leg's distance, the car's mileage and the fuel price (plus tolls if enabled).
+  - **Bookings**: hotels, tickets and activities, using each booking's cost.
+  - **Ticket estimates** from AI place notes (entry fees) for stops with no booking yet, marked as *estimate*.
+  - Optional manual lines, such as food per person per day, or a buffer %.
+- **Fair split by leg:** each leg's fuel is split among the people on that leg. A booking is split among its guests, and a per-person ticket is charged only to those present. So someone who joins at Udaipur pays only from Udaipur onward.
+- Views:
+  - trip total and the average per head;
+  - **each person's own share**, which differs when people join or leave;
+  - a breakdown by category (fuel / stay / tickets / other) and by journey.
+- Every figure shows whether it is a *confirmed* booking or an *estimate*. It updates live as stops, bookings or crew change.
+- Later (P2 expense splitting) adds real spends beside the estimates, plus a settle-up summary.
+- Crew-only: the public view never sees costs.
 
 ### 5.3 Road conditions
 - Google live traffic layer + traffic-aware ETAs.
@@ -247,7 +273,7 @@ Prioritised into **P1** (fold into v1), **P2** (soon after) and **P3** (nice to 
 |---|---|---|
 | **Fuel cost estimate** | Fuel price × distance / mileage. Toll prices (FASTag, from Routes API) shown too, as optional extra. | P1 |
 | **Fuel log** | Log refuels (litres, ₹, odometer) → real mileage feeds back into range predictions. | P2 |
-| **Expense splitting** | Add expenses, split among friends, settle-up summary. | P2 |
+| **Expense splitting** | Add real expenses next to the §5.2c estimates, split by who was on that leg, settle-up summary. | P2 |
 | **Checklists** | Packing, documents (DL, RC, PUC, insurance), pre-trip car check. Shared, tickable. | P2 |
 | **Export** | Itinerary PDF, `.ics` calendar of stops, GPX of the route. | P3 |
 
@@ -299,7 +325,7 @@ Each phase ends with a deploy to `trip.z0xm.com`.
 |---|---|---|
 | 1 | **Foundation** | Next.js app, theme, Postgres + Drizzle, auth (admin + members), Admin user management, dark Google map, Dockerfile, Dokploy deploy |
 | 2 | **Trip setup & routing** | Trip Setup wizard (anchors, departure, car), trip region (state limit), stops CRUD on map, crew notes (stops/places/map points, visibility, notes layer & panel), toggle/priority, segment optimisation, secondary detours, metrics strip, route cache, undo/change log, ⌘K |
-| 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings |
+| 3 | **Timing & bookings** | Dwell/overnight/fixed departures, traffic-aware leg timing, timeline, click-route ETA, day colouring, night/fog flags, fuel cost (+ tolls if cheap), bookings panel + attachments, booking → schedule constraints & conflict warnings, **crew by leg** (who is on which leg, guests), **cost analytics** (trip total, per-head and per-person split by leg) |
 | 4 | **Live** | Location sharing, SSE live markers, member status/battery, privacy controls, public mission header, plan vs actual |
 | 5 | **Road-trip tools** | Fuel planner + next pump, nearby search (parking/food/washroom), weather at arrival, Drive Mode, Open-in-Google-Maps |
 | 6 | **AI co-pilot** | Chat dock, tools, AI suggestion markers, preview diffs, model switch, usage caps & dashboard, place notes (generate/cache/regenerate, bulk via Batches), booking extraction from email/PDF |
