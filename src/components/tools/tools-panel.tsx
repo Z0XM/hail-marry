@@ -1,6 +1,8 @@
 "use client";
 
-import { Car, ExternalLink, Fuel, LocateFixed, MapPin, Navigation, Route, Star, TrafficCone, X } from "lucide-react";
+import { CalendarPlus, Car, Clock3, Copy, Download, ExternalLink, Fuel, LocateFixed, MapPin, Navigation, Route, Siren, Star, Sunrise, TrafficCone, X } from "lucide-react";
+import { toast } from "sonner";
+import { buildGpx, buildIcs, buildItineraryText, download } from "@/lib/trip/export";
 import { useNow } from "@/components/trip/itinerary-view";
 import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
@@ -14,7 +16,7 @@ import { roadAhead } from "@/lib/live/ahead";
 import { computeProgress } from "@/lib/live/progress";
 import { rangeKm, type RefuelPoint } from "@/lib/trip/fuel";
 import { fmtTime, type Schedule } from "@/lib/trip/schedule";
-import type { TripBundle } from "@/lib/trip/types";
+import type { TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 import { BulkNotes } from "@/components/ai/bulk-notes";
 import { currentPosition, searchAlongRoad, searchNear } from "./search";
@@ -76,6 +78,24 @@ export function ToolsPanel({ bundle, view, schedule, user, refuels }: { bundle: 
           </Button>
           <Button size="sm" variant={ui.layers.fuel ? "default" : "outline"} onClick={() => ui.toggleLayer("fuel")}>
             <Fuel /> Refuel points
+          </Button>
+          <Button size="sm" variant="outline" disabled={!schedule.ready} onClick={() => ui.setBriefingOpen(true)}>
+            <Sunrise /> Day briefing
+          </Button>
+          <Button
+            size="sm"
+            variant={ui.scrub != null ? "default" : "outline"}
+            disabled={!schedule.ready}
+            onClick={() => {
+              const first = schedule.journeys.find((j) => view.visibleIds.has(j.journeyId));
+              ui.setMode("map");
+              ui.setScrub(ui.scrub != null ? null : Math.max(first?.startAt ?? now, Math.min(now, schedule.journeys.at(-1)?.endAt ?? now)));
+            }}
+          >
+            <Clock3 /> Time scrubber
+          </Button>
+          <Button size="sm" variant="outline" className="border-destructive/50 text-destructive" onClick={() => ui.setSosOpen(true)}>
+            <Siren /> SOS
           </Button>
         </div>
       </section>
@@ -198,6 +218,34 @@ export function ToolsPanel({ bundle, view, schedule, user, refuels }: { bundle: 
           <p className="mt-1 text-[10px] text-muted-foreground">Each link opens the day&apos;s drive with its stops as waypoints. Single legs: click a road on the map.</p>
         </section>
       )}
+      <section>
+        <Title icon={Download}>Export</Title>
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" variant="outline" disabled={!schedule.ready} onClick={() => download("hail-marry.ics", buildIcs(bundle, schedule), "text/calendar")}>
+            <CalendarPlus /> Calendar (.ics)
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => download("hail-marry.gpx", buildGpx(bundle, { journeys: view.journeys.flatMap((j) => (j.plan ? [j.plan] : [])) } as TripPlan), "application/gpx+xml")}>
+            <Route /> Route (GPX)
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              navigator.clipboard.writeText(buildItineraryText(bundle, schedule)).then(
+                () => toast.success("Itinerary copied — paste it in the group chat"),
+                () => download("itinerary.txt", buildItineraryText(bundle, schedule), "text/plain"),
+              )
+            }
+          >
+            <Copy /> Copy itinerary
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => download("itinerary.txt", buildItineraryText(bundle, schedule), "text/plain")}>
+            .txt
+          </Button>
+        </div>
+        <p className="mt-1 text-[10px] text-muted-foreground">Calendar has every drive, stop and booking; GPX opens in OsmAnd, Organic Maps or Google My Maps.</p>
+      </section>
+
       {selPoint && (
         <a href={placeUrl({ ...selPoint, placeId: sel?.kind === "place" ? sel.place.placeId : null })} target="_blank" rel="noreferrer" className="block text-xs text-primary hover:underline">
           Open {selPoint.name} in Google Maps ↗

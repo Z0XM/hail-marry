@@ -111,6 +111,8 @@ export function UserMenu({ user }: { user: PublicUser | null }) {
         <DropdownMenuItem
           onClick={async () => {
             await api("/api/auth/logout", { method: "POST" });
+            // The offline copy of the trip holds crew-only data.
+            if ("caches" in window) for (const k of await caches.keys()) if (k.includes("-data")) await caches.delete(k);
             router.refresh();
           }}
         >

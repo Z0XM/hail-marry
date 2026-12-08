@@ -3,6 +3,7 @@
 import { useWeather } from "@/components/tools/use-weather";
 import { WeatherBlock } from "@/components/tools/weather-chip";
 import { PlaceNotesCard } from "@/components/ai/place-notes-card";
+import { StopDetails } from "./stop-details";
 import { directionsUrls } from "@/lib/geo/gmaps";
 import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
@@ -277,6 +278,7 @@ function StopView({
         </div>
       )}
       {time && <WeatherBlock w={weather[`s${stop.id}`]} label={`forecast ${fmtTime(time.arriveAt ?? time.departAt ?? 0)}`} />}
+      <StopDetails stop={stop} bundle={bundle} user={user} />
       {stop.kind !== "anchor" && <PlaceNotesCard place={{ name: stop.name, address: stop.address, lat: stop.lat, lng: stop.lng, placeId: stop.placeId, stopId: stop.id }} crew={!!user} />}
       {whatIf && (
         <div className="space-y-2 rounded-md border border-dashed border-primary/50 bg-primary/5 p-2.5">

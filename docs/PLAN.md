@@ -4,7 +4,7 @@ A self-hosted, map-first web app to plan, run and live-track a road trip (first 
 
 - **URL:** https://trip.z0xm.com
 - **Hosting:** Hostinger VM (4 GB RAM), deployed with Dokploy
-- **Status:** Phases 1–6 built and deployed (plus journeys, Itinerary view, stop time cards, mobile follow mode, road-trip tools, AI co-pilot with place notes and booking extraction). Next: Phase 7 (polish).
+- **Status:** All phases (1–7) built and deployed: planning, timing, crew & costs, live tracking, road-trip tools, AI co-pilot, and polish (PWA/offline, SOS, fuel log, expenses & settle-up, checklists, stop details, briefing, time scrubber, exports).
 
 ---
 

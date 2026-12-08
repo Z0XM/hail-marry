@@ -15,7 +15,7 @@ export type Selection =
   | { kind: "road"; lat: number; lng: number; journeyId: number; fromId: number; toId: number; fraction: number }
   | null;
 
-export type Panel = "live" | "stops" | "plan" | "tools" | "bookings" | "costs" | "notes" | "log" | "ai";
+export type Panel = "live" | "stops" | "plan" | "tools" | "bookings" | "costs" | "notes" | "log" | "lists" | "ai";
 
 export type BookingDraft = { id?: number; stopId?: number | null; type?: BookingType };
 
@@ -55,6 +55,13 @@ type UI = {
   setAiPlaces: (p: { title: string; places: AiPlace[] } | null) => void;
   aiOpen: boolean;
   setAiOpen: (o: boolean) => void;
+  /** Time scrubber: the moment shown by the ghost car, or null when off. */
+  scrub: number | null;
+  setScrub: (t: number | null) => void;
+  briefingOpen: boolean;
+  setBriefingOpen: (o: boolean) => void;
+  sosOpen: boolean;
+  setSosOpen: (o: boolean) => void;
   /** Booking editor: null = closed. */
   bookingDraft: BookingDraft | null;
   setBookingDraft: (d: BookingDraft | null) => void;
@@ -111,6 +118,12 @@ export const useUI = create<UI>((set) => ({
   setAiPlaces: (aiPlaces) => set({ aiPlaces }),
   aiOpen: false,
   setAiOpen: (aiOpen) => set({ aiOpen }),
+  scrub: null,
+  setScrub: (scrub) => set({ scrub }),
+  briefingOpen: false,
+  setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
+  sosOpen: false,
+  setSosOpen: (sosOpen) => set({ sosOpen }),
   bookingDraft: null,
   setBookingDraft: (bookingDraft) => set({ bookingDraft }),
   toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),

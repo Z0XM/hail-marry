@@ -15,12 +15,14 @@ const TABLES = {
   stops: schema.stops,
   travellers: schema.travellers,
   bookings: schema.bookings,
+  fuelLogs: schema.fuelLogs,
+  expenses: schema.expenses,
 } as const;
 type TableName = keyof typeof TABLES;
 type Row = { id: number } & Record<string, unknown>;
 export type Snapshot = Partial<Record<TableName, Row[]>>;
 
-const DATE_FIELDS = new Set(["createdAt", "updatedAt", "fixedDepartAt", "departureAt", "startsAt", "endsAt"]);
+const DATE_FIELDS = new Set(["createdAt", "updatedAt", "fixedDepartAt", "departureAt", "startsAt", "endsAt", "spentAt", "filledAt"]);
 
 function revive(row: Row): Row {
   const out: Row = { ...row };

@@ -137,6 +137,8 @@ export const stops = pgTable(
     /** Entry/ticket estimate per person (₹), used when no booking covers it. */
     costPerPerson: doublePrecision("cost_per_person"),
     notes: text("notes"),
+    phone: text("phone"),
+    website: text("website"),
     details: jsonb("details"),
     source: stopSourceEnum("source").notNull().default("manual"),
     state: stopStateEnum("state").notNull().default("accepted"),
@@ -349,3 +351,78 @@ export const placeNotes = pgTable("place_notes", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 export type PlaceNote = typeof placeNotes.$inferSelect;
+
+export const expenseCategoryEnum = pgEnum("expense_category", ["fuel", "food", "stay", "tickets", "tolls", "parking", "shopping", "other"]);
+
+/** Money actually spent, for settle-up. Split among `splitAmong` travellers (default: everyone on that leg). */
+export const expenses = pgTable("expenses", {
+  id: serial("id").primaryKey(),
+  tripId: integer("trip_id")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  paidBy: integer("paid_by").references(() => travellers.id, { onDelete: "set null" }),
+  amount: doublePrecision("amount").notNull(),
+  label: text("label").notNull(),
+  category: expenseCategoryEnum("category").notNull().default("other"),
+  /** Leg it belongs to (start anchor id) — decides who shares it by default. */
+  legAnchorId: integer("leg_anchor_id"),
+  splitAmong: jsonb("split_among").$type<number[]>(),
+  spentAt: ts("spent_at").notNull().defaultNow(),
+  /** Set when the expense came from a fuel-log entry. */
+  fuelLogId: integer("fuel_log_id"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+export type Expense = typeof expenses.$inferSelect;
+
+/** Refuels: litres + odometer give the car's real mileage. */
+export const fuelLogs = pgTable("fuel_logs", {
+  id: serial("id").primaryKey(),
+  tripId: integer("trip_id")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  litres: doublePrecision("litres").notNull(),
+  amount: doublePrecision("amount"),
+  odometerKm: doublePrecision("odometer_km"),
+  fullTank: boolean("full_tank").notNull().default(true),
+  lat: doublePrecision("lat"),
+  lng: doublePrecision("lng"),
+  station: text("station"),
+  paidBy: integer("paid_by").references(() => travellers.id, { onDelete: "set null" }),
+  filledAt: ts("filled_at").notNull().defaultNow(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+export type FuelLog = typeof fuelLogs.$inferSelect;
+
+export const checklistEnum = pgEnum("checklist", ["packing", "documents", "car"]);
+
+export const checklistItems = pgTable("checklist_items", {
+  id: serial("id").primaryKey(),
+  tripId: integer("trip_id")
+    .notNull()
+    .references(() => trips.id, { onDelete: "cascade" }),
+  list: checklistEnum("list").notNull(),
+  text: text("text").notNull(),
+  done: boolean("done").notNull().default(false),
+  /** Traveller responsible, if any. */
+  assignee: integer("assignee").references(() => travellers.id, { onDelete: "set null" }),
+  doneBy: integer("done_by").references(() => users.id, { onDelete: "set null" }),
+  order: integer("order").notNull().default(0),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+export type ChecklistItem = typeof checklistItems.$inferSelect;
+
+/** Photos attached to a stop. */
+export const stopPhotos = pgTable("stop_photos", {
+  id: serial("id").primaryKey(),
+  stopId: integer("stop_id")
+    .notNull()
+    .references(() => stops.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  uploadedBy: integer("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});

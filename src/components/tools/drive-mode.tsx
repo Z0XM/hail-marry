@@ -6,13 +6,14 @@ import { drift } from "@/components/live/mission-bar";
 import { useNow } from "@/components/trip/itinerary-view";
 import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
-import { formatKm } from "@/lib/format";
+import { formatDuration, formatKm } from "@/lib/format";
 import { navigateUrl } from "@/lib/geo/gmaps";
 import { NEARBY, type NearbyKind } from "@/lib/geo/nearby-types";
 import { haversineMeters } from "@/lib/geo/polyline";
 import { weatherWarnings } from "@/lib/geo/weather-types";
 import { roadAhead } from "@/lib/live/ahead";
-import { computeProgress } from "@/lib/live/progress";
+import { computeProgress, leadMember } from "@/lib/live/progress";
+import { useTripActions } from "@/components/trip/use-trip";
 import type { RefuelPoint } from "@/lib/trip/fuel";
 import { fmtTime, type Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
@@ -23,11 +24,31 @@ import { useWeather } from "./use-weather";
 import { WeatherChip } from "./weather-chip";
 
 /** Big-button, glanceable screen for the phone on the dashboard. Keeps the screen awake. */
-export function DriveMode({ bundle, view, schedule, refuels }: { bundle: TripBundle; view: ViewData; schedule: Schedule; refuels: RefuelPoint[] }) {
+export function DriveMode({ bundle, view, schedule, refuels, crew }: { bundle: TripBundle; view: ViewData; schedule: Schedule; refuels: RefuelPoint[]; crew: boolean }) {
   const ui = useUI();
   const now = useNow(15_000);
   const weather = useWeather(bundle, schedule);
   const [sos, setSos] = useState(false);
+  const actions = useTripActions();
+  // Continuous driving: since when the car has been moving without a 15-minute stop.
+  const [drivingSince, setDrivingSince] = useState<number | null>(null);
+  const [dismissedBreak, setDismissedBreak] = useState<number | null>(null);
+  useEffect(() => {
+    let since: number | null = null;
+    let lastMoving = 0;
+    const tick = () => {
+      const t = Date.now();
+      const lead = leadMember(useUI.getState().live?.members ?? [], t);
+      if (lead?.status === "driving") {
+        since ??= t;
+        lastMoving = t;
+      } else if (since != null && t - lastMoving > 15 * 60_000) since = null;
+      setDrivingSince(since);
+    };
+    tick();
+    const id = setInterval(tick, 30_000);
+    return () => clearInterval(id);
+  }, []);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
   const progress = ui.live ? computeProgress(schedule, ui.live.members, now, view.visibleIds) : null;
 
@@ -69,6 +90,21 @@ export function DriveMode({ bundle, view, schedule, refuels }: { bundle: TripBun
     }
   };
   const results = ui.nearby;
+  const drivenMs = drivingSince != null ? now - drivingSince : 0;
+  const needBreak = drivenMs > 2 * 3600_000 && (dismissedBreak == null || now - dismissedBreak > 45 * 60_000);
+
+  // Running late: offer to skip or shorten the next optional-ish stops before the next fixed point.
+  let catchUp: { id: number; name: string; dwell: number }[] = [];
+  if (crew && progress && progress.driftMin >= 30) {
+    const js = schedule.journeys.find((j) => j.journeyId === progress.journeyId);
+    const idx = js ? js.stops.findIndex((st) => st.stopId === progress.nextStopId) : -1;
+    for (const st of js && idx >= 0 ? js.stops.slice(idx) : []) {
+      const s = byId.get(st.stopId);
+      if (!s || s.kind === "anchor" || st.hold === "overnight" || st.hold === "hotel" || st.hold === "slot" || st.hold === "fixed") break;
+      if (s.dwellMin >= 20) catchUp.push({ id: s.id, name: s.name, dwell: s.dwellMin });
+    }
+    catchUp = catchUp.slice(0, 2);
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -116,6 +152,37 @@ export function DriveMode({ bundle, view, schedule, refuels }: { bundle: TripBun
               </a>
             )}
           </div>
+
+          {needBreak && (
+            <div className="mt-3 rounded-lg border border-warning/50 bg-warning/10 p-3">
+              <div className="text-base text-warning">Driving for {formatDuration(drivenMs / 1000)} — time for a break?</div>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => find("food")} className="h-11 flex-1 rounded-lg bg-warning text-sm font-semibold text-background">
+                  Find chai / food ahead
+                </button>
+                <button onClick={() => setDismissedBreak(now)} className="h-11 rounded-lg border border-border px-3 text-sm">
+                  Later
+                </button>
+              </div>
+            </div>
+          )}
+
+          {catchUp.length > 0 && progress && (
+            <div className="mt-3 rounded-lg border border-destructive/40 p-3">
+              <div className="text-sm">Running {drift(progress.driftMin).text}. To catch up:</div>
+              {catchUp.map((c) => (
+                <div key={c.id} className="mt-2 flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm">{c.name}</span>
+                  <button onClick={() => actions.updateStop(c.id, { dwellMin: 15 }, `${c.name}: stay cut to 15 min`)} className="h-10 rounded-md border border-border px-2 text-xs">
+                    15 min (−{c.dwell - 15}m)
+                  </button>
+                  <button onClick={() => actions.updateStop(c.id, { enabled: false }, `Skipped ${c.name}`)} className="h-10 rounded-md border border-destructive/50 px-2 text-xs text-destructive">
+                    Skip
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {nextRefuel && (
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-warning/40 px-3 py-2 text-sm">

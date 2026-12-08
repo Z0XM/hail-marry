@@ -1,7 +1,7 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { Car, CalendarClock, CalendarCheck, Wrench, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { Car, ListChecks, CalendarClock, CalendarCheck, Wrench, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
@@ -10,6 +10,10 @@ import { DriveMode } from "@/components/tools/drive-mode";
 import { AiDock } from "@/components/ai/ai-dock";
 import { AiPlaceMarkers, NearbyMarkers, RefuelMarkers, TrafficLayer } from "@/components/tools/tool-layers";
 import { ToolsPanel } from "@/components/tools/tools-panel";
+import { Briefing } from "@/components/tools/briefing";
+import { GhostCar, ScrubBar } from "@/components/tools/scrubber";
+import { SosCard } from "@/components/tools/sos-card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LiveFeed } from "@/components/live/live-feed";
 import { LiveMarkers, TrailLayer } from "@/components/live/live-layers";
 import { LivePanel } from "@/components/live/live-panel";
@@ -20,7 +24,8 @@ import { UserMenu } from "@/components/shell/user-menu";
 import { BookingDialog } from "@/components/trip/booking-dialog";
 import { BookingsPanel } from "@/components/trip/bookings-panel";
 import { CommandPalette } from "@/components/trip/command-palette";
-import { CostsPanel } from "@/components/trip/costs-panel";
+import { ChecklistsPanel } from "@/components/trip/checklists-panel";
+import { MoneyPanel } from "@/components/trip/money-panel";
 import { ItineraryView } from "@/components/trip/itinerary-view";
 import { TimelinePanel } from "@/components/trip/timeline-panel";
 import { LogPanel } from "@/components/trip/log-panel";
@@ -123,6 +128,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             <StopMarkers bundle={bundle} view={view} />
             <NoteMarkers notes={bundle.notes} />
             <RefuelMarkers points={refuels.filter((r) => view.visibleIds.has(r.journeyId))} />
+            <GhostCar bundle={bundle} view={view} schedule={schedule} />
           </>
         )}
         {ui.live && <LiveMarkers members={ui.live.members} />}
@@ -265,7 +271,18 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       <CommandPalette bundle={bundle} user={user} focusSearch={focusSearch} />
       <LiveFeed />
       {user && bundle?.trip && !ui.driveMode && <AiDock user={user} />}
-      {bundle?.trip && ui.driveMode && <DriveMode bundle={bundle} view={view} schedule={schedule} refuels={refuels} />}
+      {bundle?.trip && <ScrubBar bundle={bundle} view={view} schedule={schedule} />}
+      {bundle?.trip && <Briefing bundle={bundle} view={view} schedule={schedule} refuels={refuels} auto={!!user} />}
+      <Dialog open={ui.sosOpen} onOpenChange={ui.setSosOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive">SOS</DialogTitle>
+            <DialogDescription>Emergency numbers work anywhere in India, even without balance.</DialogDescription>
+          </DialogHeader>
+          <SosCard onSearched={() => ui.setSosOpen(false)} />
+        </DialogContent>
+      </Dialog>
+      {bundle?.trip && ui.driveMode && <DriveMode bundle={bundle} view={view} schedule={schedule} refuels={refuels} crew={!!user} />}
       {user && <LocationSharer user={user} />}
     </div>
   );
@@ -297,20 +314,21 @@ function Panel({
     { id: "plan", label: "Plan", icon: CalendarClock, badge: errors },
     { id: "tools", label: "Tools", icon: Wrench },
     { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: undefined },
-    ...(user && !mobile ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
+    ...(user ? [{ id: "costs" as const, label: "Money", icon: IndianRupee }] : []),
+    ...(user ? [{ id: "lists" as const, label: "Lists", icon: ListChecks }] : []),
     { id: "notes", label: "Notes", icon: StickyNote, badge: undefined },
     ...(user && !mobile ? [{ id: "log" as const, label: "Log", icon: ScrollText }] : []),
   ];
   const current = tabs.some((t) => t.id === panel) ? panel : "stops";
   return (
     <>
-      <div className="flex border-b border-border">
+      <div className="no-scrollbar flex overflow-x-auto border-b border-border">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setPanel(t.id)}
             className={cn(
-              "relative flex flex-1 flex-col items-center justify-center gap-0.5 border-b-2 py-1.5 font-mono text-[9px] uppercase tracking-wider max-md:min-h-12 max-md:text-[10px]",
+              "relative flex min-w-11 flex-1 shrink-0 flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 font-mono text-[9px] uppercase tracking-wider max-md:min-h-12 max-md:text-[10px]",
               current === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
@@ -324,7 +342,8 @@ function Panel({
       {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
       {current === "tools" && <ToolsPanel bundle={bundle} view={view} schedule={schedule} user={user} refuels={refuels} />}
       {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}
-      {current === "costs" && user && bundle.trip && <CostsPanel bundle={bundle} report={costs} />}
+      {current === "costs" && user && bundle.trip && <MoneyPanel bundle={bundle} report={costs} view={view} schedule={schedule} userId={user.id} />}
+      {current === "lists" && bundle.trip && <ChecklistsPanel bundle={bundle} user={user} />}
       {current === "notes" && <NotesPanel bundle={bundle} user={user} />}
       {current === "log" && user && <LogPanel bundle={bundle} />}
     </>

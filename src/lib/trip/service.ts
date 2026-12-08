@@ -11,6 +11,7 @@ import { bestJourneyFor } from "./planner";
 import { loadBookings } from "./bookings";
 import { DEFAULT_EXTRAS } from "./costs";
 import { loadTravellers } from "./crew";
+import { loadLedger } from "./ledger";
 import type { CarDTO, CostExtras, JourneyDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -34,6 +35,8 @@ export const toStopDTO = (s: Stop): StopDTO => ({
   overnight: s.overnight,
   costPerPerson: s.costPerPerson,
   notes: s.notes,
+  phone: s.phone,
+  website: s.website,
   source: s.source,
   state: s.state,
 });
@@ -81,10 +84,10 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
   const [region, timing] = await Promise.all([getRegion(), getSetting("timing")]);
   const trip = await getActiveTrip(db);
   if (!trip) {
-    return { trip: null, car: null, journeys: [], stops: [], notes: [], bookings: [], travellers: [], timing, region, canUndo: false, canRedo: false };
+    return { trip: null, car: null, journeys: [], stops: [], notes: [], bookings: [], travellers: [], expenses: [], fuelLogs: [], checklists: [], photos: [], timing, region, canUndo: false, canRedo: false };
   }
 
-  const [journeys, stops, car, notes, changes, bookings, travellers] = await Promise.all([
+  const [journeys, stops, car, notes, changes, bookings, travellers, ledger] = await Promise.all([
     loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0]) : null,
@@ -94,6 +97,7 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
       : [],
     loadBookings(db, trip.id, viewer),
     viewer ? loadTravellers(db, trip.id) : [],
+    viewer ? loadLedger(db, trip.id) : { expenses: [], fuelLogs: [], checklists: [], photos: [] },
   ]);
 
   return {
@@ -105,6 +109,7 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     notes,
     bookings,
     travellers,
+    ...ledger,
     timing,
     region,
     canUndo: changes.some((c) => !c.undone),
@@ -308,7 +313,7 @@ export async function addStop(user: User, input: StopInput, viaAi = false) {
 export type StopPatch = Partial<
   Pick<
     Stop,
-    "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "overnight" | "segment" | "orderLocked" | "state" | "journeyId" | "costPerPerson"
+    "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "phone" | "website" | "overnight" | "segment" | "orderLocked" | "state" | "journeyId" | "costPerPerson"
   >
 > & { fixedDepartAt?: Date | null };
 
@@ -321,6 +326,7 @@ function describe(stop: Stop, patch: StopPatch): string {
   if (patch.overnight !== undefined) return `${patch.overnight ? "Overnight at" : "No overnight at"} ${stop.name}`;
   if (patch.fixedDepartAt !== undefined) return patch.fixedDepartAt ? `Fixed departure from ${stop.name}` : `Cleared fixed departure from ${stop.name}`;
   if (patch.costPerPerson !== undefined) return `Set entry cost at ${stop.name}`;
+  if (patch.notes !== undefined || patch.phone !== undefined || patch.website !== undefined) return `Edited details of ${stop.name}`;
   return `Edited ${stop.name}`;
 }
 

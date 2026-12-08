@@ -110,3 +110,6 @@
 .pulse-ring {
   animation: pulse-ring 1.8s ease-out infinite;
 }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

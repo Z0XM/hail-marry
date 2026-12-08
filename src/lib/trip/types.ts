@@ -23,6 +23,8 @@ export type StopDTO = {
   overnight: boolean;
   costPerPerson: number | null;
   notes: string | null;
+  phone: string | null;
+  website: string | null;
   source: "manual" | "ai";
   state: "suggested" | "accepted";
 };
@@ -140,6 +142,11 @@ export type TripBundle = {
   travellers: TravellerDTO[];
   timing: TimingSettings;
   region: RegionDTO;
+  /** Crew only. */
+  expenses: ExpenseDTO[];
+  fuelLogs: FuelLogDTO[];
+  checklists: ChecklistItemDTO[];
+  photos: StopPhotoDTO[];
   canUndo: boolean;
   canRedo: boolean;
 };
@@ -199,3 +206,31 @@ export type Plan = {
 export type JourneyPlan = Plan & { journeyId: number };
 
 export type TripPlan = { journeys: JourneyPlan[] };
+
+export type ExpenseCategory = "fuel" | "food" | "stay" | "tickets" | "tolls" | "parking" | "shopping" | "other";
+export type ExpenseDTO = {
+  id: number;
+  paidBy: number | null;
+  amount: number;
+  label: string;
+  category: ExpenseCategory;
+  legAnchorId: number | null;
+  splitAmong: number[] | null;
+  spentAt: string;
+  fuelLogId: number | null;
+};
+export type FuelLogDTO = {
+  id: number;
+  litres: number;
+  amount: number | null;
+  odometerKm: number | null;
+  fullTank: boolean;
+  lat: number | null;
+  lng: number | null;
+  station: string | null;
+  paidBy: number | null;
+  filledAt: string;
+};
+export type ChecklistKind = "packing" | "documents" | "car";
+export type ChecklistItemDTO = { id: number; list: ChecklistKind; text: string; done: boolean; assignee: number | null; order: number };
+export type StopPhotoDTO = { id: number; stopId: number; name: string; size: number };

@@ -43,6 +43,13 @@
       "when": 1796771634239,
       "tag": "0005_place_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796772877654,
+      "tag": "0006_phase7",
+      "breakpoints": true
     }
   ]
 }
