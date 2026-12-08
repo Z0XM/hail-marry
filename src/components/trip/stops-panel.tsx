@@ -5,13 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { PublicUser } from "@/lib/auth/session";
 import { formatDuration, formatKm } from "@/lib/format";
-import type { Detour, Plan, PlanLeg, StopDTO, TripBundle } from "@/lib/trip/types";
+import type { Detour, PlanLeg, StopDTO, TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
-import { LEG_COLORS } from "@/components/map/layers";
 import { useUI } from "./store";
-import { useTripActions } from "./use-trip";
+import { useTripActions, type ViewData } from "./use-trip";
 
-export function StopsPanel({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+export function StopsPanel({ bundle, view, user }: { bundle: TripBundle; view: ViewData; user: PublicUser | null }) {
   const setSetupOpen = useUI((s) => s.setSetupOpen);
   const crew = !!user;
 
@@ -21,7 +20,7 @@ export function StopsPanel({ bundle, plan, user }: { bundle: TripBundle; plan: P
         <Route className="size-6 text-primary" />
         <div className="font-mono text-sm">No trip yet</div>
         <p className="text-xs text-muted-foreground">
-          {crew ? "Set the start, main cities, end, departure time and car." : "The crew hasn’t published a trip yet."}
+          {crew ? "Set up the going and return journeys, departure times and car." : "The crew hasn’t published a trip yet."}
         </p>
         {crew && (
           <Button size="sm" onClick={() => setSetupOpen(true)}>
@@ -33,46 +32,64 @@ export function StopsPanel({ bundle, plan, user }: { bundle: TripBundle; plan: P
   }
 
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
-  const off = bundle.stops.filter((s) => s.kind !== "anchor" && !s.enabled);
-  const suggested = bundle.stops.filter((s) => s.kind !== "anchor" && s.enabled && s.state === "suggested");
+  const multi = view.journeys.length > 1;
 
   return (
-    <div className="flex-1 space-y-1 overflow-y-auto p-2">
-      {plan?.ready ? (
-        plan.segments.map((seg) => (
-          <Segment
-            key={seg.index}
-            index={seg.index}
-            from={byId.get(seg.fromAnchorId)!}
-            to={seg.index === plan.segments.length - 1 ? byId.get(seg.toAnchorId)! : null}
-            stops={seg.stopIds.map((id) => byId.get(id)!).filter(Boolean)}
-            legs={seg.legs}
-            detours={plan.detours.filter((d) => d.segment === seg.index)}
-            byId={byId}
-            optimized={seg.optimized}
-            distance={seg.distanceMeters}
-            duration={seg.durationSec}
-            crew={crew}
-          />
-        ))
-      ) : (
-        <p className="p-3 text-xs text-muted-foreground">{plan?.reason ?? "Calculating route…"}</p>
-      )}
-
-      {suggested.length > 0 && (
-        <Group title="AI suggestions" icon={<Sparkles className="size-3 text-info" />}>
-          {suggested.map((s) => (
-            <StopRow key={s.id} stop={s} crew={crew} />
-          ))}
-        </Group>
-      )}
-      {off.length > 0 && (
-        <Group title={`Turned off · ${off.length}`}>
-          {off.map((s) => (
-            <StopRow key={s.id} stop={s} crew={crew} />
-          ))}
-        </Group>
-      )}
+    <div className="flex-1 overflow-y-auto p-2">
+      {view.journeys.map((j) => {
+        const plan = j.plan;
+        const mine = bundle.stops.filter((s) => s.journeyId === j.id && s.kind !== "anchor");
+        const off = mine.filter((s) => !s.enabled);
+        const suggested = mine.filter((s) => s.enabled && s.state === "suggested");
+        return (
+          <section key={j.id} className={cn(multi && "mb-4")}>
+            <div className="mb-1 flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5">
+              <span className="size-2.5 rounded-full" style={{ background: j.color, boxShadow: `0 0 8px ${j.color}` }} />
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider">{j.name}</span>
+              {plan?.ready && (
+                <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                  {formatKm(plan.totals.distanceMeters)} · {formatDuration(plan.totals.driveSec)}
+                </span>
+              )}
+            </div>
+            {plan?.ready ? (
+              plan.segments.map((seg) => (
+                <Segment
+                  key={seg.index}
+                  index={seg.index}
+                  color={j.color}
+                  from={byId.get(seg.fromAnchorId)!}
+                  to={seg.index === plan.segments.length - 1 ? byId.get(seg.toAnchorId)! : null}
+                  stops={seg.stopIds.map((id) => byId.get(id)!).filter(Boolean)}
+                  legs={seg.legs}
+                  detours={plan.detours.filter((d) => d.segment === seg.index)}
+                  byId={byId}
+                  optimized={seg.optimized}
+                  distance={seg.distanceMeters}
+                  duration={seg.durationSec}
+                  crew={crew}
+                />
+              ))
+            ) : (
+              <p className="p-3 text-xs text-muted-foreground">{plan?.reason ?? "Calculating route…"}</p>
+            )}
+            {suggested.length > 0 && (
+              <Group title="AI suggestions" icon={<Sparkles className="size-3 text-info" />}>
+                {suggested.map((s) => (
+                  <StopRow key={s.id} stop={s} crew={crew} />
+                ))}
+              </Group>
+            )}
+            {off.length > 0 && (
+              <Group title={`Turned off · ${off.length}`}>
+                {off.map((s) => (
+                  <StopRow key={s.id} stop={s} crew={crew} />
+                ))}
+              </Group>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -91,6 +108,7 @@ function Group({ title, icon, children }: { title: string; icon?: React.ReactNod
 
 function Segment({
   index,
+  color,
   from,
   to,
   stops,
@@ -103,6 +121,7 @@ function Segment({
   crew,
 }: {
   index: number;
+  color: string;
   from: StopDTO;
   to: StopDTO | null;
   stops: StopDTO[];
@@ -117,7 +136,6 @@ function Segment({
   const actions = useTripActions();
   const locked = stops.some((s) => s.orderLocked);
   const ids = stops.map((s) => s.id);
-  const color = LEG_COLORS[index % LEG_COLORS.length];
 
   const move = (i: number, dir: -1 | 1) => {
     const next = [...ids];
@@ -127,8 +145,8 @@ function Segment({
 
   return (
     <div>
-      <AnchorRow stop={from} />
-      <div className="ml-[11px] border-l-2 pl-3" style={{ borderColor: color }}>
+      <AnchorRow stop={from} color={color} />
+      <div className="ml-[11px] border-l-2 pl-3" style={{ borderColor: color, opacity: 1 }}>
         <div className="flex items-center justify-between py-1 font-mono text-[10px] text-muted-foreground">
           <span>
             LEG {index + 1} · {formatKm(distance)} · {formatDuration(duration)}
@@ -171,7 +189,7 @@ function Segment({
           return s ? <StopRow key={s.id} stop={s} crew={crew} detour={d} /> : null;
         })}
       </div>
-      {to && <AnchorRow stop={to} />}
+      {to && <AnchorRow stop={to} color={color} />}
     </div>
   );
 }
@@ -185,7 +203,7 @@ function LegLine({ leg }: { leg: PlanLeg | undefined }) {
   );
 }
 
-function AnchorRow({ stop }: { stop: StopDTO }) {
+function AnchorRow({ stop, color }: { stop: StopDTO; color: string }) {
   const select = useUI((s) => s.select);
   const flyTo = useUI((s) => s.flyTo);
   return (
@@ -197,7 +215,7 @@ function AnchorRow({ stop }: { stop: StopDTO }) {
       }}
     >
       <span className="grid size-6 place-items-center">
-        <span className="size-3.5 rotate-45 bg-primary shadow-[0_0_10px_#FF6A00]" />
+        <span className="size-3.5 rotate-45" style={{ background: color, boxShadow: `0 0 10px ${color}` }} />
       </span>
       <span className="flex-1 truncate text-sm font-semibold">{stop.name}</span>
       {stop.dwellMin > 0 && <span className="font-mono text-[11px] text-muted-foreground">{formatDuration(stop.dwellMin * 60)}</span>}

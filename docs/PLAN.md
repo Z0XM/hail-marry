@@ -4,7 +4,7 @@ A self-hosted, map-first web app to plan, run and live-track a road trip (first 
 
 - **URL:** https://trip.z0xm.com
 - **Hosting:** Hostinger VM (4 GB RAM), deployed with Dokploy
-- **Status:** Phase 1 and Phase 2 built and deployed. Next: Phase 3 (timing & bookings).
+- **Status:** Phase 1 and Phase 2 built and deployed, plus separate journeys (going / return / more) with a view toggle. Next: Phase 3 (timing & bookings).
 
 ---
 
@@ -94,7 +94,8 @@ All Google calls go through our server (`/api/geo/*`), never straight from the b
 users        id, name, username, password_hash, role(admin|member), color, sharing(on|paused|fuzzed)
 settings     key, value                      -- ai_model, ai_effort, ai_daily_cap, units…
 trips        id, name, departure_at, car_id, status(planning|live|done), active
-stops        id, trip_id, name, lat, lng, place_id,
+journeys     id, trip_id, name, order, departure_at?   -- null = leaves after previous journey ends
+stops        id, trip_id, journey_id, name, lat, lng, place_id,
              kind(anchor|visit|hotel|meal|fuel|rest|custom),
              enabled, priority(primary|secondary), segment, order,
              dwell_min, fixed_depart_at, overnight, notes,
@@ -117,7 +118,9 @@ place_notes  place_key(place_id or rounded lat,lng), content(jsonb), sources(jso
              model, generated_at, generated_by                     -- shared across trips
 ```
 
-**Anchors** (start, major cities, end) are just stops of `kind=anchor`, ordered. Stops between two anchors form a *segment*; optimisation reorders within a segment, never across, so the trip skeleton is always respected. All of this is configured in the in-app **Trip Setup** wizard.
+**Journeys** are the core unit: a trip holds one or more journeys (e.g. *Going*, *Return*), each with its own start, main cities, end, stops and departure. A return can start and end somewhere different from the going leg. Each journey is routed and measured on its own; a header toggle shows one journey at a time or **All** (each journey in its own colour). New stops go to the best-fitting journey unless one is picked, and can be moved between journeys from the stop card.
+
+**Anchors** (start, major cities, end) are just stops of `kind=anchor`, ordered, within a journey. Stops between two anchors form a *segment*; optimisation reorders within a segment, never across, so the trip skeleton is always respected. All of this is configured in the in-app **Trip Setup** wizard.
 
 ---
 

@@ -1,17 +1,19 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getDb, schema, type DB } from "@/db";
-import type { Car, Stop, Trip, User } from "@/db/schema";
+import type { Car, Journey, Stop, Trip, User } from "@/db/schema";
 import { HttpError } from "@/lib/auth/session";
 import { regionBounds } from "@/lib/geo/region";
 import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
-import type { CarDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
+import { bestJourneyFor } from "./planner";
+import type { CarDTO, JourneyDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 export const toStopDTO = (s: Stop): StopDTO => ({
   id: s.id,
+  journeyId: s.journeyId,
   name: s.name,
   address: s.address,
   lat: s.lat,
@@ -31,6 +33,10 @@ export const toStopDTO = (s: Stop): StopDTO => ({
   state: s.state,
 });
 const toCarDTO = (c: Car): CarDTO => ({ ...c });
+export const toJourneyDTO = (j: Journey): JourneyDTO => ({ id: j.id, name: j.name, order: j.order, departureAt: iso(j.departureAt) });
+export async function loadJourneys(db: DB, tripId: number) {
+  return db.select().from(schema.journeys).where(eq(schema.journeys.tripId, tripId)).orderBy(asc(schema.journeys.order), asc(schema.journeys.id));
+}
 const toTripDTO = (t: Trip): TripDTO => ({ id: t.id, name: t.name, departureAt: iso(t.departureAt), status: t.status });
 
 export async function getActiveTrip(db: DB): Promise<Trip | null> {
@@ -63,9 +69,10 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
   const db = await getDb();
   const region = await getRegion();
   const trip = await getActiveTrip(db);
-  if (!trip) return { trip: null, car: null, stops: [], notes: [], region, canUndo: false, canRedo: false };
+  if (!trip) return { trip: null, car: null, journeys: [], stops: [], notes: [], region, canUndo: false, canRedo: false };
 
-  const [stops, car, notes, changes] = await Promise.all([
+  const [journeys, stops, car, notes, changes] = await Promise.all([
+    loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0]) : null,
     loadNotes(db, trip.id, viewer),
@@ -77,6 +84,7 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
   return {
     trip: toTripDTO(trip),
     car: car ? toCarDTO(car) : null,
+    journeys: journeys.map(toJourneyDTO),
     // Public visitors don't see AI suggestions that the crew hasn't accepted.
     stops: stops.filter((s) => viewer || s.state === "accepted").map(toStopDTO),
     notes,
@@ -131,68 +139,97 @@ export type AnchorInput = {
   dwellMin?: number;
 };
 
-export type SetupInput = {
+export type JourneyInput = {
+  id?: number;
   name: string;
   departureAt: Date | null;
-  /** Full ordered list: start, main cities…, end (end = copy of start for a round trip). */
+  /** Ordered: start, main cities…, end. */
   anchors: AnchorInput[];
+};
+
+export type SetupInput = {
+  name: string;
+  journeys: JourneyInput[];
   car: Omit<CarDTO, "id">;
 };
 
-/** Creates the trip on first run, or updates name/departure/car/anchors. */
+/** Creates the trip on first run, or updates name/car/journeys and their anchors. */
 export async function saveSetup(user: User, input: SetupInput) {
   const db = await getDb();
-  if (input.anchors.length < 2) throw new HttpError(400, "Need a start and an end");
+  if (!input.journeys.length) throw new HttpError(400, "Add at least one journey");
+  for (const j of input.journeys) {
+    if (j.anchors.length < 2) throw new HttpError(400, `${j.name}: needs a start and an end`);
+  }
   let trip = await getActiveTrip(db);
-  const beforeStops = trip ? (await loadStops(db, trip.id)).filter((s) => s.kind === "anchor") : [];
   const beforeTrip = trip ? [trip] : [];
   const beforeCar = trip?.carId ? await db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)) : [];
+  const beforeJourneys = trip ? await loadJourneys(db, trip.id) : [];
+  const allBefore = trip ? await loadStops(db, trip.id) : [];
+  const keptJourneyIds = new Set(input.journeys.map((j) => j.id).filter(Boolean) as number[]);
+  // Removing a journey removes its stops too — keep them in the snapshot so undo restores them.
+  const beforeStops = allBefore.filter((s) => s.kind === "anchor" || !keptJourneyIds.has(s.journeyId));
 
   let carId = trip?.carId ?? null;
   if (carId) await db.update(schema.cars).set(input.car).where(eq(schema.cars.id, carId));
   else carId = (await db.insert(schema.cars).values(input.car).returning())[0].id;
 
+  const departure = input.journeys[0].departureAt;
   if (trip) {
     [trip] = await db
       .update(schema.trips)
-      .set({ name: input.name, departureAt: input.departureAt, carId, updatedAt: new Date() })
+      .set({ name: input.name, departureAt: departure, carId, updatedAt: new Date() })
       .where(eq(schema.trips.id, trip.id))
       .returning();
   } else {
-    [trip] = await db
-      .insert(schema.trips)
-      .values({ name: input.name, departureAt: input.departureAt, carId, active: true })
-      .returning();
+    [trip] = await db.insert(schema.trips).values({ name: input.name, departureAt: departure, carId, active: true }).returning();
   }
 
-  const list = input.anchors;
+  const removed = beforeJourneys.filter((j) => !keptJourneyIds.has(j.id)).map((j) => j.id);
+  if (removed.length) await db.delete(schema.journeys).where(inArray(schema.journeys.id, removed));
 
-  const keep = new Set<number>();
-  for (const [i, a] of list.entries()) {
-    const values = {
-      tripId: trip.id,
-      name: a.name,
-      address: a.address ?? null,
-      lat: a.lat,
-      lng: a.lng,
-      placeId: a.placeId ?? null,
-      kind: "anchor" as const,
-      order: i,
-      dwellMin: a.dwellMin ?? (i === 0 || i === list.length - 1 ? 0 : 60),
-      createdBy: user.id,
-    };
-    const existing = a.id ? beforeStops.find((s) => s.id === a.id && !keep.has(s.id)) : undefined;
-    if (existing) {
-      await db.update(schema.stops).set(values).where(eq(schema.stops.id, existing.id));
-      keep.add(existing.id);
+  const keepStops = new Set<number>();
+  for (const [order, j] of input.journeys.entries()) {
+    let journey = beforeJourneys.find((x) => x.id === j.id);
+    if (journey) {
+      [journey] = await db
+        .update(schema.journeys)
+        .set({ name: j.name, order, departureAt: j.departureAt })
+        .where(eq(schema.journeys.id, journey.id))
+        .returning();
     } else {
-      const [row] = await db.insert(schema.stops).values(values).returning();
-      keep.add(row.id);
+      [journey] = await db.insert(schema.journeys).values({ tripId: trip.id, name: j.name, order, departureAt: j.departureAt }).returning();
+    }
+    const existingAnchors = allBefore.filter((s) => s.kind === "anchor" && s.journeyId === journey.id);
+    for (const [i, a] of j.anchors.entries()) {
+      const values = {
+        tripId: trip.id,
+        journeyId: journey.id,
+        name: a.name,
+        address: a.address ?? null,
+        lat: a.lat,
+        lng: a.lng,
+        placeId: a.placeId ?? null,
+        kind: "anchor" as const,
+        order: i,
+        dwellMin: a.dwellMin ?? (i === 0 || i === j.anchors.length - 1 ? 0 : 60),
+        createdBy: user.id,
+      };
+      const existing = a.id ? existingAnchors.find((s) => s.id === a.id && !keepStops.has(s.id)) : undefined;
+      if (existing) {
+        await db.update(schema.stops).set(values).where(eq(schema.stops.id, existing.id));
+        keepStops.add(existing.id);
+      } else {
+        const [row] = await db.insert(schema.stops).values(values).returning();
+        keepStops.add(row.id);
+      }
     }
   }
-  const remove = beforeStops.filter((s) => !keep.has(s.id)).map((s) => s.id);
-  if (remove.length) await db.delete(schema.stops).where(inArray(schema.stops.id, remove));
+  const dropAnchors = allBefore
+    .filter((s) => s.kind === "anchor" && keptJourneyIds.has(s.journeyId) && !keepStops.has(s.id))
+    .map((s) => s.id);
+  if (dropAnchors.length) await db.delete(schema.stops).where(inArray(schema.stops.id, dropAnchors));
 
+  const afterJourneys = await loadJourneys(db, trip.id);
   const afterStops = (await loadStops(db, trip.id)).filter((s) => s.kind === "anchor");
   const afterCar = await db.select().from(schema.cars).where(eq(schema.cars.id, carId));
   await recordChange(db, {
@@ -200,8 +237,8 @@ export async function saveSetup(user: User, input: SetupInput) {
     userId: user.id,
     action: "setup",
     summary: beforeTrip.length ? "Updated trip setup" : "Created the trip",
-    before: { trips: beforeTrip as never, cars: beforeCar as never, stops: beforeStops as never },
-    after: { trips: [trip] as never, cars: afterCar as never, stops: afterStops as never },
+    before: { trips: beforeTrip as never, cars: beforeCar as never, journeys: beforeJourneys as never, stops: beforeStops as never },
+    after: { trips: [trip] as never, cars: afterCar as never, journeys: afterJourneys as never, stops: afterStops as never },
   });
   return trip;
 }
@@ -209,6 +246,8 @@ export async function saveSetup(user: User, input: SetupInput) {
 // ----------------------------------------------------------------- Stops
 
 export type StopInput = {
+  /** Omit to pick the journey the stop fits best. */
+  journeyId?: number | null;
   name: string;
   address?: string | null;
   lat: number;
@@ -226,11 +265,15 @@ export type StopInput = {
 export async function addStop(user: User, input: StopInput, viaAi = false) {
   const db = await getDb();
   const trip = await requireActiveTrip(db);
-  const all = await loadStops(db, trip.id);
+  const [all, journeys] = await Promise.all([loadStops(db, trip.id), loadJourneys(db, trip.id)]);
+  let journeyId = input.journeyId ?? null;
+  if (journeyId && !journeys.some((j) => j.id === journeyId)) throw new HttpError(400, "Unknown journey");
+  journeyId ??= bestJourneyFor(input, journeys.map(toJourneyDTO), all.map(toStopDTO));
+  if (!journeyId) throw new HttpError(409, "Set up a journey first");
   const maxOrder = Math.max(0, ...all.map((s) => s.order));
   const [stop] = await db
     .insert(schema.stops)
-    .values({ ...input, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
+    .values({ ...input, journeyId, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
     .returning();
   await recordChange(db, {
     tripId: trip.id,
@@ -245,7 +288,7 @@ export async function addStop(user: User, input: StopInput, viaAi = false) {
 }
 
 export type StopPatch = Partial<
-  Pick<Stop, "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "overnight" | "segment" | "orderLocked" | "state">
+  Pick<Stop, "name" | "kind" | "priority" | "enabled" | "dwellMin" | "notes" | "overnight" | "segment" | "orderLocked" | "state" | "journeyId">
 > & { fixedDepartAt?: Date | null };
 
 function describe(stop: Stop, patch: StopPatch): string {
@@ -253,6 +296,7 @@ function describe(stop: Stop, patch: StopPatch): string {
   if (patch.priority) return `Made ${stop.name} ${patch.priority}`;
   if (patch.state === "accepted") return `Accepted ${stop.name}`;
   if (patch.dwellMin !== undefined) return `Set ${stop.name} stay to ${patch.dwellMin} min`;
+  if (patch.journeyId !== undefined) return `Moved ${stop.name} to another journey`;
   return `Edited ${stop.name}`;
 }
 
@@ -263,6 +307,12 @@ export async function updateStop(user: User, id: number, patch: StopPatch, viaAi
   if (!before) throw new HttpError(404, "Stop not found");
   if (before.kind === "anchor" && (patch.enabled === false || patch.priority === "secondary")) {
     throw new HttpError(400, "Start, end and main cities are always part of the trip");
+  }
+  if (patch.journeyId !== undefined && patch.journeyId !== before.journeyId) {
+    if (before.kind === "anchor") throw new HttpError(400, "Change main stops in Trip Setup");
+    const journeys = await loadJourneys(db, trip.id);
+    if (!journeys.some((j) => j.id === patch.journeyId)) throw new HttpError(400, "Unknown journey");
+    patch = { ...patch, segment: null, orderLocked: false }; // its leg/order meant nothing in the other journey
   }
   const [after] = await db.update(schema.stops).set(patch).where(eq(schema.stops.id, id)).returning();
   await recordChange(db, {
@@ -304,7 +354,9 @@ export async function setSegmentOrder(user: User, segment: number, orderedIds: n
   const ids = orderedIds ?? currentIds;
   if (!ids.length) return;
   const before = await db.select().from(schema.stops).where(and(eq(schema.stops.tripId, trip.id), inArray(schema.stops.id, ids)));
-  if (before.length !== ids.length || before.some((s) => s.kind === "anchor")) throw new HttpError(400, "Bad stop list");
+  if (before.length !== ids.length || before.some((s) => s.kind === "anchor") || new Set(before.map((s) => s.journeyId)).size > 1) {
+    throw new HttpError(400, "Bad stop list");
+  }
   const base = Math.min(...before.map((s) => s.order));
   for (const [i, id] of ids.entries()) {
     await db

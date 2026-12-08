@@ -2,7 +2,7 @@ import "server-only";
 import { computeRoute } from "@/lib/geo/google";
 import { haversineMeters } from "@/lib/geo/polyline";
 import type { LatLng, RouteResult } from "@/lib/geo/types";
-import type { CarDTO, Detour, Plan, PlanSegment, StopDTO } from "./types";
+import type { CarDTO, Detour, JourneyDTO, Plan, PlanSegment, StopDTO, TripPlan } from "./types";
 
 const MAX_INTERMEDIATES = 25; // Google Routes API limit
 
@@ -146,4 +146,26 @@ export async function buildPlan(stops: StopDTO[], car: CarDTO | null): Promise<P
     source: sources.size > 1 ? "mixed" : sources.has("google") ? "google" : "estimate",
     warnings,
   };
+}
+
+/** One independent plan per journey (going, return, …). */
+export async function buildTripPlan(journeys: JourneyDTO[], stops: StopDTO[], car: CarDTO | null): Promise<TripPlan> {
+  const plans = await Promise.all(
+    journeys.map(async (j) => ({ journeyId: j.id, ...(await buildPlan(stops.filter((s) => s.journeyId === j.id), car)) })),
+  );
+  return { journeys: plans };
+}
+
+/** Cheapest journey to slot a new stop into (by straight-line insertion cost). */
+export function bestJourneyFor(point: LatLng, journeys: JourneyDTO[], stops: StopDTO[]): number | null {
+  let best: number | null = null;
+  let bestCost = Infinity;
+  for (const j of journeys) {
+    const anchors = stops.filter((s) => s.journeyId === j.id && s.kind === "anchor").sort((a, b) => a.order - b.order);
+    for (let k = 0; k < anchors.length - 1; k++) {
+      const c = insertionCost(anchors[k], point, anchors[k + 1]);
+      if (c < bestCost) [bestCost, best] = [c, j.id];
+    }
+  }
+  return best ?? journeys[0]?.id ?? null;
 }

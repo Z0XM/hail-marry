@@ -4,8 +4,11 @@ import type { DB } from "@/db";
 import { schema } from "@/db";
 import { HttpError } from "@/lib/auth/session";
 
-/** Tables whose rows can be undone/redone. All have a serial `id` primary key. */
-const TABLES = { stops: schema.stops, trips: schema.trips, cars: schema.cars } as const;
+/**
+ * Tables whose rows can be undone/redone. All have a serial `id` primary key.
+ * Order matters: parents before children so foreign keys are satisfied on restore.
+ */
+const TABLES = { cars: schema.cars, trips: schema.trips, journeys: schema.journeys, stops: schema.stops } as const;
 type TableName = keyof typeof TABLES;
 type Row = { id: number } & Record<string, unknown>;
 export type Snapshot = Partial<Record<TableName, Row[]>>;

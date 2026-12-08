@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Flag, MapPin, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Flag, MapPin, Plus, Repeat2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import type { PlaceSummary } from "@/lib/geo/types";
 import type { CarDTO, StopDTO, TripBundle } from "@/lib/trip/types";
 import { PlaceSearch } from "./place-search";
 import { useUI } from "./store";
+import { JOURNEY_COLORS } from "./use-trip";
 
 type Row = { key: string; id?: number; place: PlaceSummary | null; dwellMin?: number };
 
@@ -22,8 +23,6 @@ const toRow = (s: StopDTO): Row => ({
   place: { placeId: s.placeId, name: s.name, address: s.address, lat: s.lat, lng: s.lng, state: null },
 });
 const blank = (): Row => ({ key: crypto.randomUUID(), place: null });
-const same = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
-  Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lng - b.lng) < 1e-4;
 
 /** datetime-local value in the browser's timezone. */
 function toLocalInput(iso: string | null) {
@@ -46,18 +45,39 @@ export function SetupDialog({ bundle }: { bundle: TripBundle }) {
   );
 }
 
+type JourneyDraft = { key: string; id?: number; name: string; departure: string; start: Row; cities: Row[]; end: Row };
+
+const newJourney = (name: string, start?: Row | null, end?: Row | null): JourneyDraft => ({
+  key: crypto.randomUUID(),
+  name,
+  departure: "",
+  start: start ? { ...start, key: crypto.randomUUID(), id: undefined } : blank(),
+  cities: [],
+  end: end ? { ...end, key: crypto.randomUUID(), id: undefined } : blank(),
+});
+
+function fromBundle(bundle: TripBundle): JourneyDraft[] {
+  if (!bundle.journeys.length) return [newJourney("Going"), newJourney("Return")];
+  return bundle.journeys.map((j) => {
+    const anchors = bundle.stops.filter((s) => s.kind === "anchor" && s.journeyId === j.id);
+    return {
+      key: `j${j.id}`,
+      id: j.id,
+      name: j.name,
+      departure: toLocalInput(j.departureAt),
+      start: anchors[0] ? toRow(anchors[0]) : blank(),
+      cities: anchors.slice(1, -1).map(toRow),
+      end: anchors.length > 1 ? toRow(anchors.at(-1)!) : blank(),
+    };
+  });
+}
+
 /** Mounted fresh each time the dialog opens, so its state starts from the saved trip. */
 function SetupForm({ bundle, onClose }: { bundle: TripBundle; onClose: () => void }) {
   const flyTo = useUI((s) => s.flyTo);
   const qc = useQueryClient();
-  const anchors0 = bundle.stops.filter((s) => s.kind === "anchor");
-  const has = anchors0.length >= 2;
   const [name, setName] = useState(bundle.trip?.name ?? "Pune → Udaipur → Delhi → Pune");
-  const [departure, setDeparture] = useState(toLocalInput(bundle.trip?.departureAt ?? null));
-  const [start, setStart] = useState<Row>(() => (has ? toRow(anchors0[0]) : blank()));
-  const [cities, setCities] = useState<Row[]>(() => (has ? anchors0.slice(1, -1).map(toRow) : []));
-  const [end, setEnd] = useState<Row>(() => (has ? toRow(anchors0.at(-1)!) : blank()));
-  const [roundTrip, setRoundTrip] = useState(has ? same(anchors0[0], anchors0.at(-1)!) : true);
+  const [journeys, setJourneys] = useState<JourneyDraft[]>(() => fromBundle(bundle));
   const [car, setCar] = useState<Omit<CarDTO, "id">>(() => {
     if (!bundle.car) return DEFAULT_CAR;
     const { id: _id, ...rest } = bundle.car;
@@ -66,23 +86,33 @@ function SetupForm({ bundle, onClose }: { bundle: TripBundle; onClose: () => voi
   });
   const [busy, setBusy] = useState(false);
 
+  const patch = (key: string, p: Partial<JourneyDraft>) => setJourneys((js) => js.map((j) => (j.key === key ? { ...j, ...p } : j)));
+
   async function save() {
-    if (!start.place) return toast.error("Pick a start");
-    if (!roundTrip && !end.place) return toast.error("Pick an end");
-    if (cities.some((c) => !c.place)) return toast.error("Fill or remove empty cities");
+    for (const j of journeys) {
+      if (!j.name.trim()) return toast.error("Every journey needs a name");
+      if (!j.start.place || !j.end.place) return toast.error(`${j.name}: pick a start and an end`);
+      if (j.cities.some((c) => !c.place)) return toast.error(`${j.name}: fill or remove empty cities`);
+    }
+    const removed = bundle.journeys.filter((bj) => !journeys.some((j) => j.id === bj.id));
+    if (removed.length) {
+      const lost = bundle.stops.filter((s) => s.kind !== "anchor" && removed.some((r) => r.id === s.journeyId)).length;
+      if (lost && !confirm(`Removing ${removed.map((r) => r.name).join(", ")} also removes its ${lost} stop(s). You can undo afterwards. Continue?`)) return;
+    }
     const pack = (r: Row) => ({ id: r.id, dwellMin: r.dwellMin, ...r.place!, address: r.place!.address ?? null });
-    const finalEnd = roundTrip ? { ...pack(start), id: end.id !== start.id ? end.id : undefined } : pack(end);
-    const anchors = [pack(start), ...cities.map(pack), finalEnd];
+    const payload = journeys.map((j) => ({
+      id: j.id,
+      name: j.name.trim(),
+      departureAt: j.departure ? new Date(j.departure).toISOString() : null,
+      anchors: [pack(j.start), ...j.cities.map(pack), pack(j.end)],
+    }));
     setBusy(true);
     try {
-      await api("/api/trip/setup", {
-        method: "PUT",
-        json: { name, departureAt: departure ? new Date(departure).toISOString() : null, anchors, car },
-      });
+      await api("/api/trip/setup", { method: "PUT", json: { name, journeys: payload, car } });
       await qc.invalidateQueries({ queryKey: ["trip"] });
       toast.success(bundle.trip ? "Trip updated" : "Trip created");
       onClose();
-      flyTo({ fit: anchors.map((a) => ({ lat: a.lat, lng: a.lng })) });
+      flyTo({ fit: payload.flatMap((j) => j.anchors.map((a) => ({ lat: a.lat, lng: a.lng }))) });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -94,93 +124,139 @@ function SetupForm({ bundle, onClose }: { bundle: TripBundle; onClose: () => voi
 
   return (
     <>
-        <DialogHeader>
-          <DialogTitle>Trip setup</DialogTitle>
-          <DialogDescription>The skeleton of the journey. Stops you add later are slotted between these.</DialogDescription>
-        </DialogHeader>
+      <DialogHeader>
+        <DialogTitle>Trip setup</DialogTitle>
+        <DialogDescription>
+          A trip is one or more journeys driven one after another, e.g. Going and Return. Each has its own start, main
+          cities and end, and its own stops.
+        </DialogDescription>
+      </DialogHeader>
 
-        <section className="grid gap-3 sm:grid-cols-2">
-          <Field label="Trip name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-          </Field>
-          <Field label="Departure">
-            <Input type="datetime-local" value={departure} onChange={(e) => setDeparture(e.target.value)} />
-          </Field>
-        </section>
+      <Field label="Trip name">
+        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+      </Field>
 
-        <section className="space-y-2">
-          <div className="hud-label">route skeleton</div>
-          <AnchorInput icon={<Flag className="size-3.5 text-primary" />} label="Start" row={start} onChange={setStart} />
-          {cities.map((c, i) => (
-            <AnchorInput
-              key={c.key}
-              icon={<MapPin className="size-3.5 text-primary" />}
-              label={`City ${i + 1}`}
-              row={c}
-              onChange={(r) => setCities(cities.map((x) => (x.key === c.key ? r : x)))}
-              actions={
-                <>
-                  <Button size="icon-xs" variant="ghost" disabled={i === 0} onClick={() => setCities(swap(cities, i, i - 1))} aria-label="Up">
+      {journeys.map((j, idx) => {
+        const color = JOURNEY_COLORS[idx % JOURNEY_COLORS.length];
+        const prev = journeys[idx - 1];
+        return (
+          <section key={j.key} className="space-y-2 rounded-lg border p-3" style={{ borderColor: `${color}55` }}>
+            <div className="flex items-center gap-2">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
+              <Input value={j.name} onChange={(e) => patch(j.key, { name: e.target.value })} maxLength={40} className="h-7 max-w-40 font-mono text-xs uppercase tracking-wider" aria-label="Journey name" />
+              <div className="ml-auto flex gap-0.5">
+                {idx > 0 && (
+                  <Button size="icon-xs" variant="ghost" title="Move up" onClick={() => setJourneys(swap(journeys, idx, idx - 1))}>
                     <ArrowUp />
                   </Button>
-                  <Button size="icon-xs" variant="ghost" disabled={i === cities.length - 1} onClick={() => setCities(swap(cities, i, i + 1))} aria-label="Down">
-                    <ArrowDown />
-                  </Button>
-                  <Button size="icon-xs" variant="ghost" onClick={() => setCities(cities.filter((x) => x.key !== c.key))} aria-label="Remove">
+                )}
+                {journeys.length > 1 && (
+                  <Button size="icon-xs" variant="ghost" title="Remove journey" onClick={() => setJourneys(journeys.filter((x) => x.key !== j.key))}>
                     <Trash2 className="text-destructive" />
                   </Button>
-                </>
-              }
-            />
-          ))}
-          <Button size="sm" variant="outline" onClick={() => setCities([...cities, blank()])}>
-            <Plus /> Add main city
-          </Button>
-          <label className="flex items-center gap-2 pt-1 text-sm">
-            <input type="checkbox" checked={roundTrip} onChange={(e) => setRoundTrip(e.target.checked)} className="accent-[#FF6A00]" />
-            Round trip (end back at the start)
-          </label>
-          {!roundTrip && <AnchorInput icon={<Flag className="size-3.5 text-primary" />} label="End" row={end} onChange={setEnd} />}
-        </section>
+                )}
+              </div>
+            </div>
+            <Field label="Departure">
+              <Input type="datetime-local" value={j.departure} onChange={(e) => patch(j.key, { departure: e.target.value })} />
+              {idx > 0 && !j.departure && <span className="text-[11px] text-muted-foreground">Empty = leaves after {prev?.name || "the previous journey"} ends</span>}
+            </Field>
+            <AnchorInput icon={<Flag className="size-3.5" style={{ color }} />} label="Start" row={j.start} onChange={(r) => patch(j.key, { start: r })} />
+            {j.cities.map((c, i) => (
+              <AnchorInput
+                key={c.key}
+                icon={<MapPin className="size-3.5" style={{ color }} />}
+                label={`City ${i + 1}`}
+                row={c}
+                onChange={(r) => patch(j.key, { cities: j.cities.map((x) => (x.key === c.key ? r : x)) })}
+                actions={
+                  <>
+                    <Button size="icon-xs" variant="ghost" disabled={i === 0} onClick={() => patch(j.key, { cities: swap(j.cities, i, i - 1) })} aria-label="Up">
+                      <ArrowUp />
+                    </Button>
+                    <Button size="icon-xs" variant="ghost" disabled={i === j.cities.length - 1} onClick={() => patch(j.key, { cities: swap(j.cities, i, i + 1) })} aria-label="Down">
+                      <ArrowDown />
+                    </Button>
+                    <Button size="icon-xs" variant="ghost" onClick={() => patch(j.key, { cities: j.cities.filter((x) => x.key !== c.key) })} aria-label="Remove">
+                      <Trash2 className="text-destructive" />
+                    </Button>
+                  </>
+                }
+              />
+            ))}
+            <AnchorInput icon={<Flag className="size-3.5" style={{ color }} />} label="End" row={j.end} onChange={(r) => patch(j.key, { end: r })} />
+            <div className="flex flex-wrap gap-2">
+              <Button size="xs" variant="outline" onClick={() => patch(j.key, { cities: [...j.cities, blank()] })}>
+                <Plus /> Main city
+              </Button>
+              {prev && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  title={`Start where ${prev.name} ends, end where it starts`}
+                  onClick={() =>
+                    patch(j.key, {
+                      start: prev.end.place ? { ...prev.end, key: crypto.randomUUID(), id: j.start.id } : j.start,
+                      end: prev.start.place ? { ...prev.start, key: crypto.randomUUID(), id: j.end.id } : j.end,
+                    })
+                  }
+                >
+                  <Repeat2 /> Reverse of {prev.name || "previous"}
+                </Button>
+              )}
+            </div>
+          </section>
+        );
+      })}
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          const last = journeys.at(-1);
+          setJourneys([...journeys, newJourney(`Journey ${journeys.length + 1}`, last?.end.place ? last.end : null)]);
+        }}
+      >
+        <Plus /> Add journey
+      </Button>
 
-        <section className="space-y-2">
-          <div className="hud-label">car</div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Field label="Name">
-              <Input value={car.name} onChange={(e) => setCar({ ...car, name: e.target.value })} />
-            </Field>
-            <Field label="Fuel">
-              <select
-                value={car.fuel}
-                onChange={(e) => setCar({ ...car, fuel: e.target.value as CarDTO["fuel"] })}
-                className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm"
-              >
-                <option value="petrol">Petrol</option>
-                <option value="diesel">Diesel</option>
-                <option value="cng">CNG</option>
-                <option value="ev">EV</option>
-              </select>
-            </Field>
-            <Field label={car.fuel === "ev" ? "Battery (kWh)" : car.fuel === "cng" ? "Tank (kg)" : "Tank (L)"}>
-              <Input type="number" min={1} value={car.tankLitres} onChange={num("tankLitres")} />
-            </Field>
-            <Field label={car.fuel === "ev" ? "km per kWh" : car.fuel === "cng" ? "km per kg" : "Mileage (km/L)"}>
-              <Input type="number" min={1} step="0.1" value={car.mileageKmpl} onChange={num("mileageKmpl")} />
-            </Field>
-            <Field label="Refuel at (%)">
-              <Input type="number" min={5} max={50} value={car.reservePct} onChange={num("reservePct")} />
-            </Field>
-            <Field label="Fuel price (₹)">
-              <Input type="number" min={1} step="0.5" value={car.fuelPricePerLitre} onChange={num("fuelPricePerLitre")} />
-            </Field>
-          </div>
-        </section>
+      <section className="space-y-2">
+        <div className="hud-label">car</div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Field label="Name">
+            <Input value={car.name} onChange={(e) => setCar({ ...car, name: e.target.value })} />
+          </Field>
+          <Field label="Fuel">
+            <select
+              value={car.fuel}
+              onChange={(e) => setCar({ ...car, fuel: e.target.value as CarDTO["fuel"] })}
+              className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm"
+            >
+              <option value="petrol">Petrol</option>
+              <option value="diesel">Diesel</option>
+              <option value="cng">CNG</option>
+              <option value="ev">EV</option>
+            </select>
+          </Field>
+          <Field label={car.fuel === "ev" ? "Battery (kWh)" : car.fuel === "cng" ? "Tank (kg)" : "Tank (L)"}>
+            <Input type="number" min={1} value={car.tankLitres} onChange={num("tankLitres")} />
+          </Field>
+          <Field label={car.fuel === "ev" ? "km per kWh" : car.fuel === "cng" ? "km per kg" : "Mileage (km/L)"}>
+            <Input type="number" min={1} step="0.1" value={car.mileageKmpl} onChange={num("mileageKmpl")} />
+          </Field>
+          <Field label="Refuel at (%)">
+            <Input type="number" min={5} max={50} value={car.reservePct} onChange={num("reservePct")} />
+          </Field>
+          <Field label="Fuel price (₹)">
+            <Input type="number" min={1} step="0.5" value={car.fuelPricePerLitre} onChange={num("fuelPricePerLitre")} />
+          </Field>
+        </div>
+      </section>
 
-        <DialogFooter>
-          <Button onClick={save} disabled={busy}>
-            {busy ? "Saving…" : bundle.trip ? "Save changes" : "Create trip"}
-          </Button>
-        </DialogFooter>
+      <DialogFooter>
+        <Button onClick={save} disabled={busy}>
+          {busy ? "Saving…" : bundle.trip ? "Save changes" : "Create trip"}
+        </Button>
+      </DialogFooter>
     </>
   );
 }

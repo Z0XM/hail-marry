@@ -5,7 +5,8 @@ import { useMemo } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/fetcher";
 import type { PlaceSummary } from "@/lib/geo/types";
-import type { NoteDTO, Plan, StopDTO, TripBundle, Visibility } from "@/lib/trip/types";
+import type { JourneyDTO, JourneyPlan, NoteDTO, Plan, StopDTO, TripBundle, TripPlan, Visibility } from "@/lib/trip/types";
+import { useUI } from "./store";
 
 export function useTrip() {
   return useQuery({ queryKey: ["trip"], queryFn: () => api<TripBundle>("/api/trip"), refetchInterval: 30_000 });
@@ -18,16 +19,64 @@ export function usePlan(bundle: TripBundle | undefined) {
     return JSON.stringify([
       bundle.car?.mileageKmpl,
       bundle.car?.fuelPricePerLitre,
-      bundle.stops.map((s) => [s.id, s.lat, s.lng, s.enabled, s.priority, s.state, s.order, s.orderLocked, s.segment, s.dwellMin, s.kind]),
+      bundle.journeys.map((j) => j.id),
+      bundle.stops.map((s) => [s.id, s.journeyId, s.lat, s.lng, s.enabled, s.priority, s.state, s.order, s.orderLocked, s.segment, s.dwellMin, s.kind]),
     ]);
   }, [bundle]);
   return useQuery({
     queryKey: ["plan", sig],
-    queryFn: () => api<Plan | null>("/api/trip/plan"),
+    queryFn: () => api<TripPlan | null>("/api/trip/plan"),
     enabled: !!sig,
     placeholderData: (prev) => prev, // keep the old route on screen while recomputing
     staleTime: Infinity,
   });
+}
+
+export const JOURNEY_COLORS = ["#FF6A00", "#22D3EE", "#A3E635", "#F472B6", "#FACC15", "#818CF8"];
+
+export type ViewData = {
+  /** Journeys shown in the current view, in trip order. */
+  journeys: (JourneyDTO & { color: string; plan: JourneyPlan | undefined })[];
+  visibleIds: Set<number>;
+  colorOf: (journeyId: number) => string;
+  /** Totals for the current view (one journey, or everything). */
+  totals: Plan["totals"] | null;
+  source: Plan["source"] | null;
+  warnings: string[];
+};
+
+/** Narrows trip data to the Going / Return / All toggle. */
+export function useViewData(bundle: TripBundle | undefined, plan: TripPlan | null | undefined): ViewData {
+  const view = useUI((s) => s.view);
+  return useMemo(() => {
+    const all = bundle?.journeys ?? [];
+    const colors = new Map(all.map((j, i) => [j.id, JOURNEY_COLORS[i % JOURNEY_COLORS.length]]));
+    const shown = view === "all" || !all.some((j) => j.id === view) ? all : all.filter((j) => j.id === view);
+    const journeys = shown.map((j) => ({ ...j, color: colors.get(j.id)!, plan: plan?.journeys.find((p) => p.journeyId === j.id) }));
+    const ready = journeys.map((j) => j.plan).filter((p): p is JourneyPlan => !!p?.ready);
+    const sum = (f: (t: Plan["totals"]) => number | null) => {
+      const vals = ready.map((p) => f(p.totals));
+      return vals.some((v) => v == null) ? null : vals.reduce<number>((a, b) => a + (b ?? 0), 0);
+    };
+    const sources = new Set(ready.map((p) => p.source));
+    return {
+      journeys,
+      visibleIds: new Set(journeys.map((j) => j.id)),
+      colorOf: (id: number) => colors.get(id) ?? JOURNEY_COLORS[0],
+      totals: ready.length
+        ? {
+            distanceMeters: sum((t) => t.distanceMeters) ?? 0,
+            driveSec: sum((t) => t.driveSec) ?? 0,
+            dwellMin: sum((t) => t.dwellMin) ?? 0,
+            stops: sum((t) => t.stops) ?? 0,
+            fuelLitres: sum((t) => t.fuelLitres),
+            fuelCost: sum((t) => t.fuelCost),
+          }
+        : null,
+      source: !ready.length ? null : sources.size > 1 ? "mixed" : sources.has("google") ? "google" : sources.has("mixed") ? "mixed" : "estimate",
+      warnings: ready.flatMap((p) => p.warnings),
+    };
+  }, [bundle, plan, view]);
 }
 
 export function useStopIndex(bundle: TripBundle | undefined) {
@@ -73,7 +122,10 @@ export function useTripActions() {
     refresh,
     undo: () => undo.mutate(),
     redo: () => redo.mutate(),
-    addStop: (place: PlaceSummary, opts: { priority?: StopDTO["priority"]; kind?: StopDTO["kind"]; dwellMin?: number } = {}) =>
+    addStop: (
+      place: PlaceSummary,
+      opts: { priority?: StopDTO["priority"]; kind?: StopDTO["kind"]; dwellMin?: number; journeyId?: number | null } = {},
+    ) =>
       edit(
         () =>
           api<{ stop: StopDTO }>("/api/trip/stops", {

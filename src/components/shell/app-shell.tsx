@@ -18,17 +18,19 @@ import { SelectionCard } from "@/components/trip/selection-card";
 import { SetupDialog } from "@/components/trip/setup-dialog";
 import { StopsPanel } from "@/components/trip/stops-panel";
 import { useUI } from "@/components/trip/store";
-import { usePlan, useTrip, useTripActions } from "@/components/trip/use-trip";
+import { usePlan, useTrip, useTripActions, useViewData, type ViewData } from "@/components/trip/use-trip";
+import { ViewToggle } from "@/components/trip/view-toggle";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { PublicUser } from "@/lib/auth/session";
 import { api } from "@/lib/fetcher";
-import type { Plan, TripBundle } from "@/lib/trip/types";
+import type { TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsConfig }) {
   const { data: bundle } = useTrip();
   const { data: plan, isFetching: planFetching } = usePlan(bundle);
+  const view = useViewData(bundle, plan);
   const ui = useUI();
   const actions = useTripActions();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -94,8 +96,8 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       <TripMap config={maps} region={bundle?.region} onClick={onMapClick}>
         {bundle && (
           <>
-            <RouteLayer plan={plan} />
-            <StopMarkers bundle={bundle} plan={plan} />
+            <RouteLayer view={view} />
+            <StopMarkers bundle={bundle} view={view} />
             <NoteMarkers notes={bundle.notes} />
           </>
         )}
@@ -116,6 +118,11 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
             </>
           )}
         </div>
+        {bundle && bundle.journeys.length > 1 && (
+          <div className="hud pointer-events-auto hidden h-11 items-center px-1 md:flex">
+            <ViewToggle bundle={bundle} />
+          </div>
+        )}
         {user && bundle?.trip && (
           <div className="hud pointer-events-auto hidden h-11 w-full max-w-sm items-center px-1.5 sm:flex">
             <PlaceSearch inputRef={searchRef} onPick={showPick} placeholder="Search a place to add   ( / )" className="w-full" />
@@ -146,7 +153,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
       {/* Side panel (desktop) */}
       <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
-        {bundle && <Panel bundle={bundle} plan={plan} user={user} />}
+        {bundle && <Panel bundle={bundle} view={view} user={user} />}
       </aside>
 
       {/* Side panel (mobile) */}
@@ -165,7 +172,12 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
               />
             </div>
           )}
-          {bundle && <Panel bundle={bundle} plan={plan} user={user} />}
+          {bundle && bundle.journeys.length > 1 && (
+            <div className="border-b border-border p-1.5">
+              <ViewToggle bundle={bundle} className="flex-wrap" />
+            </div>
+          )}
+          {bundle && <Panel bundle={bundle} view={view} user={user} />}
         </SheetContent>
       </Sheet>
 
@@ -174,7 +186,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         <Button className="pointer-events-auto h-11 md:hidden" onClick={() => ui.setMobilePanelOpen(true)}>
           <List /> Trip
         </Button>
-        {bundle?.trip && <Metrics plan={plan} fetching={planFetching} />}
+        {bundle?.trip && <Metrics view={view} fetching={planFetching} />}
       </footer>
 
       {bundle && <SelectionCard bundle={bundle} plan={plan} user={user} />}
@@ -185,7 +197,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   );
 }
 
-function Panel({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+function Panel({ bundle, view, user }: { bundle: TripBundle; view: ViewData; user: PublicUser | null }) {
   const panel = useUI((s) => s.panel);
   const setPanel = useUI((s) => s.setPanel);
   const tabs = [
@@ -209,7 +221,7 @@ function Panel({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null |
           </button>
         ))}
       </div>
-      {panel === "stops" && <StopsPanel bundle={bundle} plan={plan} user={user} />}
+      {panel === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
       {panel === "notes" && <NotesPanel bundle={bundle} user={user} />}
       {panel === "log" && user && <LogPanel bundle={bundle} />}
     </>

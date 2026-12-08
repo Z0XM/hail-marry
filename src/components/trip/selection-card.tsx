@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { PublicUser } from "@/lib/auth/session";
 import { formatDuration, formatKm } from "@/lib/format";
-import type { NoteDTO, Plan, StopDTO, StopKind, TripBundle } from "@/lib/trip/types";
+import type { NoteDTO, StopDTO, StopKind, TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 import { NoteComposer } from "./note-composer";
 import { NoteItem } from "./note-item";
 import { useUI } from "./store";
-import { useTripActions } from "./use-trip";
+import { JOURNEY_COLORS, useTripActions } from "./use-trip";
 
 export const KIND_LABEL: Record<StopKind, string> = {
   anchor: "Main stop",
@@ -27,14 +27,14 @@ export const KIND_LABEL: Record<StopKind, string> = {
 const mapsLink = (lat: number, lng: number, placeId?: string | null) =>
   `https://www.google.com/maps/search/?api=1&query=${lat},${lng}${placeId ? `&query_place_id=${placeId}` : ""}`;
 
-export function SelectionCard({ bundle, plan, user }: { bundle: TripBundle; plan: Plan | null | undefined; user: PublicUser | null }) {
+export function SelectionCard({ bundle, plan, user }: { bundle: TripBundle; plan: TripPlan | null | undefined; user: PublicUser | null }) {
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
   const [editing, setEditing] = useState<NoteDTO | null>(null);
   if (!selection) return null;
 
   let content: React.ReactNode = null;
-  if (selection.kind === "place") content = <PlaceView sel={selection} user={user} hasTrip={!!bundle.trip} />;
+  if (selection.kind === "place") content = <PlaceView sel={selection} user={user} bundle={bundle} />;
   if (selection.kind === "stop") {
     const stop = bundle.stops.find((s) => s.id === selection.stopId);
     if (stop) content = <StopView stop={stop} bundle={bundle} plan={plan} user={user} onEditNote={setEditing} />;
@@ -77,22 +77,26 @@ function Header({ title, sub, badge }: { title: string; sub?: string | null; bad
 function PlaceView({
   sel,
   user,
-  hasTrip,
+  bundle,
 }: {
   sel: Extract<NonNullable<ReturnType<typeof useUI.getState>["selection"]>, { kind: "place" }>;
   user: PublicUser | null;
-  hasTrip: boolean;
+  bundle: TripBundle;
 }) {
   const actions = useTripActions();
   const select = useUI((s) => s.select);
+  const view = useUI((s) => s.view);
   const setNoteDraft = useUI((s) => s.setNoteDraft);
   const [busy, setBusy] = useState(false);
+  // Default: the journey being viewed; in "All" view, let the server pick the best fit.
+  const [journeyId, setJourneyId] = useState<number | null>(typeof view === "number" ? view : null);
   const { place, allowed, loading } = sel;
+  const hasTrip = !!bundle.trip;
 
   const add = async (priority: "primary" | "secondary") => {
     setBusy(true);
     try {
-      const r = await actions.addStop(place, { priority });
+      const r = await actions.addStop(place, { priority, journeyId });
       select({ kind: "stop", stopId: r.stop.id });
     } finally {
       setBusy(false);
@@ -111,6 +115,9 @@ function PlaceView({
         <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> Outside the trip region. Change states in Admin → Settings.
         </div>
+      )}
+      {!loading && user && hasTrip && bundle.journeys.length > 1 && (
+        <JourneyPicker bundle={bundle} value={journeyId} onChange={setJourneyId} allowAuto />
       )}
       {!loading && user && hasTrip && (
         <div className="flex flex-wrap gap-2">
@@ -157,21 +164,23 @@ function StopView({
 }: {
   stop: StopDTO;
   bundle: TripBundle;
-  plan: Plan | null | undefined;
+  plan: TripPlan | null | undefined;
   user: PublicUser | null;
   onEditNote: (n: NoteDTO) => void;
 }) {
   const actions = useTripActions();
+  const journeyPlan = plan?.journeys.find((p) => p.journeyId === stop.journeyId);
   const select = useUI((s) => s.select);
   const setNoteDraft = useUI((s) => s.setNoteDraft);
-  const anchors = bundle.stops.filter((s) => s.kind === "anchor");
+  const anchors = bundle.stops.filter((s) => s.kind === "anchor" && s.journeyId === stop.journeyId);
+  const journey = bundle.journeys.find((j) => j.id === stop.journeyId);
   const isAnchor = stop.kind === "anchor";
-  const detour = plan?.detours.find((d) => d.stopId === stop.id);
-  const seg = plan?.segments.find((sg) => sg.stopIds.includes(stop.id) || sg.fromAnchorId === stop.id || sg.toAnchorId === stop.id);
-  const legIn = plan?.segments.flatMap((s) => s.legs).find((l) => l.toId === stop.id);
+  const detour = journeyPlan?.detours.find((d) => d.stopId === stop.id);
+  const seg = journeyPlan?.segments.find((sg) => sg.stopIds.includes(stop.id) || sg.fromAnchorId === stop.id || sg.toAnchorId === stop.id);
+  const legIn = journeyPlan?.segments.flatMap((s) => s.legs).find((l) => l.toId === stop.id);
   const notes = bundle.notes.filter((n) => n.stopId === stop.id || (stop.placeId && n.placeId === stop.placeId));
   const crew = !!user;
-  const position = plan?.sequence.indexOf(stop.id);
+  const position = journeyPlan?.sequence.indexOf(stop.id);
 
   return (
     <div className="space-y-3">
@@ -184,6 +193,12 @@ function StopView({
           </Badge>
         }
       />
+      {journey && bundle.journeys.length > 1 && (
+        <div className="-mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+          <span className="size-2 rounded-full" style={{ background: JOURNEY_COLORS[bundle.journeys.indexOf(journey) % JOURNEY_COLORS.length] }} />
+          {journey.name}
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-2 font-mono text-xs">
         <Stat label="status" value={!stop.enabled ? "off" : stop.priority === "secondary" ? "optional" : position != null && position >= 0 ? `#${position}` : "on"} />
@@ -258,6 +273,13 @@ function StopView({
               <span className="self-center text-[11px] text-muted-foreground">min</span>
             </div>
           </div>
+          {!isAnchor && bundle.journeys.length > 1 && (
+            <JourneyPicker
+              bundle={bundle}
+              value={stop.journeyId}
+              onChange={(id) => id && id !== stop.journeyId && actions.updateStop(stop.id, { journeyId: id }, `Moved ${stop.name} to ${bundle.journeys.find((j) => j.id === id)?.name}`)}
+            />
+          )}
           {!isAnchor && (
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
@@ -348,6 +370,48 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
       <div className="hud-label leading-none">{label}</div>
       <div className="tabular mt-1 text-sm">{value}</div>
       {sub && <div className="tabular text-[11px] text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+function JourneyPicker({
+  bundle,
+  value,
+  onChange,
+  allowAuto,
+}: {
+  bundle: TripBundle;
+  value: number | null;
+  onChange: (id: number | null) => void;
+  allowAuto?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-sm">Journey</span>
+      <div className="flex flex-wrap justify-end rounded-md border border-border p-0.5">
+        {allowAuto && (
+          <button
+            className={cn("rounded px-2 py-0.5 text-xs", value == null ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+            onClick={() => onChange(null)}
+            title="Add to whichever journey passes closest"
+          >
+            Best fit
+          </button>
+        )}
+        {bundle.journeys.map((j, i) => (
+          <button
+            key={j.id}
+            className={cn(
+              "flex items-center gap-1 rounded px-2 py-0.5 text-xs",
+              value === j.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => onChange(j.id)}
+          >
+            <span className="size-1.5 rounded-full" style={{ background: JOURNEY_COLORS[i % JOURNEY_COLORS.length] }} />
+            {j.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

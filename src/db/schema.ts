@@ -66,6 +66,26 @@ export const trips = pgTable("trips", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * A trip is made of journeys driven one after another (e.g. "Going" Pune→Udaipur→Delhi,
+ * "Return" Delhi→Pune). Each has its own start, main cities, end and stops.
+ */
+export const journeys = pgTable(
+  "journeys",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    order: integer("order").notNull().default(0),
+    /** null = sets off when the previous journey ends (timing engine, Phase 3). */
+    departureAt: ts("departure_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("journeys_trip_idx").on(t.tripId)],
+);
+
 export const stopKindEnum = pgEnum("stop_kind", [
   "anchor",
   "visit",
@@ -86,6 +106,9 @@ export const stops = pgTable(
     tripId: integer("trip_id")
       .notNull()
       .references(() => trips.id, { onDelete: "cascade" }),
+    journeyId: integer("journey_id")
+      .notNull()
+      .references(() => journeys.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     address: text("address"),
     lat: doublePrecision("lat").notNull(),
@@ -110,7 +133,7 @@ export const stops = pgTable(
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [index("stops_trip_idx").on(t.tripId)],
+  (t) => [index("stops_trip_idx").on(t.tripId), index("stops_journey_idx").on(t.journeyId)],
 );
 
 export const locations = pgTable(
@@ -227,4 +250,5 @@ export type User = typeof users.$inferSelect;
 export type UserNote = typeof userNotes.$inferSelect;
 export type Trip = typeof trips.$inferSelect;
 export type Stop = typeof stops.$inferSelect;
+export type Journey = typeof journeys.$inferSelect;
 export type Car = typeof cars.$inferSelect;

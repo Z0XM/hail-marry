@@ -13,6 +13,7 @@ const patch = z.object({
   notes: z.string().max(2000).nullable().optional(),
   overnight: z.boolean().optional(),
   segment: z.number().int().min(0).nullable().optional(),
+  journeyId: z.number().int().optional(),
   state: z.enum(["suggested", "accepted"]).optional(),
   fixedDepartAt: z.iso.datetime({ offset: true }).nullable().optional(),
 });

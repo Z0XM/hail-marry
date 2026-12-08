@@ -6,6 +6,7 @@ export type Visibility = "private" | "crew" | "public";
 
 export type StopDTO = {
   id: number;
+  journeyId: number;
   name: string;
   address: string | null;
   lat: number;
@@ -42,6 +43,13 @@ export type TripDTO = {
   status: "planning" | "live" | "done";
 };
 
+export type JourneyDTO = {
+  id: number;
+  name: string;
+  order: number;
+  departureAt: string | null;
+};
+
 export type NoteDTO = {
   id: number;
   authorId: number;
@@ -69,6 +77,7 @@ export type RegionDTO = {
 export type TripBundle = {
   trip: TripDTO | null;
   car: CarDTO | null;
+  journeys: JourneyDTO[];
   stops: StopDTO[];
   notes: NoteDTO[];
   region: RegionDTO;
@@ -125,3 +134,7 @@ export type Plan = {
   source: "google" | "estimate" | "mixed";
   warnings: string[];
 };
+
+export type JourneyPlan = Plan & { journeyId: number };
+
+export type TripPlan = { journeys: JourneyPlan[] };

@@ -62,6 +62,18 @@ export function CommandPalette({ bundle, user, focusSearch }: { bundle: TripBund
           </CommandGroup>
         )}
         <CommandGroup heading="View">
+          {bundle && bundle.journeys.length > 1 && (
+            <>
+              {bundle.journeys.map((j) => (
+                <CommandItem key={j.id} value={`show journey ${j.name}`} onSelect={run(() => ui.setView(j.id))}>
+                  <Flag /> Show only {j.name}
+                </CommandItem>
+              ))}
+              <CommandItem value="show all journeys" onSelect={run(() => ui.setView("all"))}>
+                <Flag /> Show all journeys
+              </CommandItem>
+            </>
+          )}
           <CommandItem onSelect={run(() => ui.toggleLayer("notes"))}>
             <Layers /> {ui.layers.notes ? "Hide" : "Show"} notes on map
           </CommandItem>

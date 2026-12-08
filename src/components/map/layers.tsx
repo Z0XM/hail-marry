@@ -2,83 +2,82 @@
 
 import { AdvancedMarker, Polyline, useMap } from "@vis.gl/react-google-maps";
 import { StickyNote } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { useUI } from "@/components/trip/store";
-import type { NoteDTO, Plan, StopDTO, TripBundle } from "@/lib/trip/types";
+import type { ViewData } from "@/components/trip/use-trip";
+import type { NoteDTO, StopDTO, TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 
-/** Alternating orange shades so consecutive legs are distinguishable (day colours arrive with timing). */
-export const LEG_COLORS = ["#FF6A00", "#FFA149", "#FF7E2E", "#FFC27A", "#E85D00", "#FFB15E"];
-
-export function RouteLayer({ plan }: { plan: Plan | null | undefined }) {
+export function RouteLayer({ view }: { view: ViewData }) {
   const showDetours = useUI((s) => s.layers.detours);
   const select = useUI((s) => s.select);
-  if (!plan?.ready) return null;
   return (
     <>
-      {plan.segments.flatMap((seg) =>
-        seg.legs.map((leg, i) => (
-          <Polyline
-            key={`${seg.index}-${i}-${leg.polyline.length}`}
-            encodedPath={leg.polyline}
-            strokeColor={LEG_COLORS[seg.index % LEG_COLORS.length]}
-            strokeOpacity={0.95}
-            strokeWeight={4}
-            zIndex={10}
-            geodesic={plan.source !== "google"}
-          />
-        )),
-      )}
-      {/* Soft glow under the route */}
-      {plan.segments.flatMap((seg) =>
-        seg.legs.map((leg, i) => (
-          <Polyline
-            key={`g-${seg.index}-${i}-${leg.polyline.length}`}
-            encodedPath={leg.polyline}
-            strokeColor="#FF6A00"
-            strokeOpacity={0.18}
-            strokeWeight={12}
-            zIndex={5}
-            geodesic={plan.source !== "google"}
-          />
-        )),
-      )}
-      {showDetours &&
-        plan.detours.map((d) => (
-          <Polyline
-            key={`d-${d.stopId}-${d.polyline.length}`}
-            encodedPath={d.polyline}
-            strokeOpacity={0}
-            zIndex={8}
-            clickable
-            onClick={() => select({ kind: "stop", stopId: d.stopId })}
-            icons={[
-              {
-                icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, strokeColor: "#FFC27A", scale: 3 },
-                offset: "0",
-                repeat: "14px",
-              },
-            ]}
-            geodesic={plan.source !== "google"}
-          />
-        ))}
+      {view.journeys.map(({ id, color, plan }) => {
+        if (!plan?.ready) return null;
+        const geodesic = plan.source !== "google";
+        return (
+          <Fragment key={id}>
+            {plan.segments.flatMap((seg) =>
+              seg.legs.map((leg, i) => (
+                <Fragment key={`${seg.index}-${i}-${leg.polyline.length}`}>
+                  <Polyline encodedPath={leg.polyline} strokeColor={color} strokeOpacity={0.16} strokeWeight={12} zIndex={5} geodesic={geodesic} />
+                  {/* Alternate brightness per leg so consecutive legs are distinguishable. */}
+                  <Polyline
+                    encodedPath={leg.polyline}
+                    strokeColor={color}
+                    strokeOpacity={seg.index % 2 ? 0.7 : 0.95}
+                    strokeWeight={4}
+                    zIndex={10}
+                    geodesic={geodesic}
+                  />
+                </Fragment>
+              )),
+            )}
+            {showDetours &&
+              plan.detours.map((d) => (
+                <Polyline
+                  key={`d-${d.stopId}-${d.polyline.length}`}
+                  encodedPath={d.polyline}
+                  strokeOpacity={0}
+                  zIndex={8}
+                  clickable
+                  onClick={() => select({ kind: "stop", stopId: d.stopId })}
+                  icons={[{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.85, strokeColor: color, scale: 3 }, offset: "0", repeat: "14px" }]}
+                  geodesic={geodesic}
+                />
+              ))}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
 
-export function StopMarkers({ bundle, plan }: { bundle: TripBundle; plan: Plan | null | undefined }) {
+export function StopMarkers({ bundle, view }: { bundle: TripBundle; view: ViewData }) {
   const select = useUI((s) => s.select);
   const selection = useUI((s) => s.selection);
-  const seqIndex = new Map((plan?.sequence ?? []).map((id, i) => [id, i]));
-  const anchors = bundle.stops.filter((s) => s.kind === "anchor");
-  // A round trip's final anchor sits on top of the start; draw it once.
+  const seqIndex = new Map<number, number>();
+  for (const j of view.journeys) (j.plan?.sequence ?? []).forEach((id, i) => seqIndex.set(id, i));
+  const visible = bundle.stops.filter((s) => view.visibleIds.has(s.journeyId));
+
+  // Main stops of different journeys often share a city (Going ends where Return starts): draw each place once.
+  const anchorLetters = new Map<number, string>();
+  const seen = new Map<string, number>();
   const hidden = new Set<number>();
-  const last = anchors.at(-1);
-  if (last && anchors.length > 2 && same(last, anchors[0])) hidden.add(last.id);
+  for (const j of view.journeys) {
+    const anchors = visible.filter((s) => s.journeyId === j.id && s.kind === "anchor");
+    anchors.forEach((a, i) => {
+      anchorLetters.set(a.id, String.fromCharCode(65 + i));
+      const k = `${a.lat.toFixed(4)},${a.lng.toFixed(4)}`;
+      if (seen.has(k)) hidden.add(a.id);
+      else seen.set(k, a.id);
+    });
+  }
 
   return (
     <>
-      {bundle.stops
+      {visible
         .filter((s) => !hidden.has(s.id))
         .map((s) => (
           <AdvancedMarker
@@ -90,8 +89,9 @@ export function StopMarkers({ bundle, plan }: { bundle: TripBundle; plan: Plan |
           >
             <StopGlyph
               stop={s}
+              color={view.colorOf(s.journeyId)}
               index={seqIndex.get(s.id)}
-              anchorLetter={String.fromCharCode(65 + anchors.findIndex((a) => a.id === s.id))}
+              anchorLetter={anchorLetters.get(s.id) ?? ""}
               selected={selection?.kind === "stop" && selection.stopId === s.id}
             />
           </AdvancedMarker>
@@ -100,15 +100,15 @@ export function StopMarkers({ bundle, plan }: { bundle: TripBundle; plan: Plan |
   );
 }
 
-const same = (a: StopDTO, b: StopDTO) => Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lng - b.lng) < 1e-4;
-
 function StopGlyph({
   stop,
+  color,
   index,
   anchorLetter,
   selected,
 }: {
   stop: StopDTO;
+  color: string;
   index: number | undefined;
   anchorLetter: string;
   selected: boolean;
@@ -116,7 +116,7 @@ function StopGlyph({
   if (stop.kind === "anchor") {
     return (
       <div className={cn("group relative grid place-items-center", selected && "scale-125")}>
-        <div className="size-5 rotate-45 border-2 border-background bg-primary shadow-[0_0_16px_#FF6A00]" />
+        <div className="size-5 rotate-45 border-2 border-background" style={{ background: color, boxShadow: `0 0 16px ${color}` }} />
         <span className="absolute font-mono text-[10px] font-bold text-primary-foreground">{anchorLetter}</span>
         <Label text={stop.name} strong />
       </div>
@@ -131,10 +131,17 @@ function StopGlyph({
         className={cn(
           "grid size-6 place-items-center rounded-full border-2 font-mono text-[10px] font-bold",
           off && "border-muted-foreground/50 bg-muted text-muted-foreground opacity-60",
-          !off && !secondary && "border-background bg-primary text-primary-foreground shadow-[0_0_12px_#FF6A00aa]",
-          !off && secondary && "border-dashed border-[#FFC27A] bg-background/80 text-[#FFC27A]",
+          !off && !secondary && "border-background text-black",
+          !off && secondary && "border-dashed bg-background/80",
           suggested && "border-info text-info",
         )}
+        style={
+          off
+            ? undefined
+            : secondary
+              ? { borderColor: color, color }
+              : { background: color, boxShadow: `0 0 12px ${color}aa` }
+        }
       >
         {!off && !secondary && index != null ? index : "•"}
       </div>

@@ -11,7 +11,12 @@ export type Selection =
 
 type Camera = { lat: number; lng: number; zoom?: number } | { fit: { lat: number; lng: number }[] };
 
+/** "all" or a single journey id. */
+export type View = "all" | number;
+
 type UI = {
+  view: View;
+  setView: (v: View) => void;
   selection: Selection;
   select: (s: Selection) => void;
   panel: "stops" | "notes" | "log";
@@ -43,6 +48,8 @@ export type NoteDraft = {
 };
 
 export const useUI = create<UI>((set) => ({
+  view: "all",
+  setView: (view) => set({ view }),
   selection: null,
   select: (selection) => set({ selection }),
   panel: "stops",
