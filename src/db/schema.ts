@@ -428,3 +428,21 @@ export const stopPhotos = pgTable("stop_photos", {
   uploadedBy: integer("uploaded_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
+
+/** Co-pilot conversations, per person (shown in the chat's history list). */
+export const aiChats = pgTable(
+  "ai_chats",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    /** The chat as the dock shows it: text plus tool labels, place results and proposal cards. */
+    messages: jsonb("messages").notNull().default([]),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("ai_chats_user_idx").on(t.userId, t.updatedAt)],
+);
+export type AiChat = typeof aiChats.$inferSelect;

@@ -7,6 +7,7 @@ import { haversineMeters } from "@/lib/geo/polyline";
 import { isAllowed, regionBounds } from "@/lib/geo/region";
 import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
+import { applyBatch, BATCH_FIELDS, type PlanBatch } from "./plan-batch";
 import { bestJourneyFor } from "./planner";
 import { loadBookings } from "./bookings";
 import { DEFAULT_EXTRAS } from "./costs";
@@ -480,4 +481,35 @@ export async function addStopsBulk(
     });
   }
   return { added: added.length, duplicates, outside };
+}
+
+/** Apply a co-pilot plan (several stop edits + pinned leg orders) as one undo step. */
+export async function applyPlanBatch(user: User, batch: PlanBatch, viaAi = true) {
+  const db = await getDb();
+  const trip = await requireActiveTrip(db);
+  const rows = await loadStops(db, trip.id);
+  const current = rows.map(toStopDTO);
+  let next: StopDTO[];
+  try {
+    next = applyBatch(current, batch);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+  const journeys = await loadJourneys(db, trip.id);
+  if (next.some((s) => !journeys.some((j) => j.id === s.journeyId))) throw new HttpError(400, "Unknown journey");
+  const prev = new Map(current.map((s) => [s.id, s]));
+  const before: Stop[] = [];
+  const after: Stop[] = [];
+  for (const s of next) {
+    const p = prev.get(s.id)!;
+    const patch: Record<string, unknown> = {};
+    for (const f of BATCH_FIELDS) if (s[f] !== p[f]) patch[f] = f === "fixedDepartAt" ? (s.fixedDepartAt ? new Date(s.fixedDepartAt) : null) : s[f];
+    if (!Object.keys(patch).length) continue;
+    before.push(rows.find((r) => r.id === s.id)!);
+    const [row] = await db.update(schema.stops).set(patch).where(eq(schema.stops.id, s.id)).returning();
+    after.push(row);
+  }
+  if (!after.length) return 0;
+  await recordChange(db, { tripId: trip.id, userId: user.id, viaAi, action: "plan_batch", summary: `Plan: ${batch.title}`, before: { stops: before as never }, after: { stops: after as never } });
+  return after.length;
 }

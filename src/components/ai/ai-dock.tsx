@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, MapPin, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Check, History, Loader2, MapPin, MessageSquarePlus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { NoteBody } from "@/components/trip/note-body";
@@ -10,6 +10,7 @@ import { useTripActions } from "@/components/trip/use-trip";
 import { Button } from "@/components/ui/button";
 import type { PublicUser } from "@/lib/auth/session";
 import { api } from "@/lib/fetcher";
+import { timeAgo } from "@/lib/format";
 import type { AiEvent, Proposal } from "@/lib/ai/tools";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,9 @@ type Msg = {
   error?: string;
 };
 
+type ChatSummary = { id: number; title: string; updatedAt: string };
+const titleOf = (msgs: Msg[]) => (msgs.find((m) => m.role === "user")?.content ?? "New chat").replace(/\s+/g, " ").slice(0, 80);
+
 type UsageInfo = { enabled: boolean; configured: boolean; capUsd: number; spentUsd: number; defaultModel: string };
 
 const SUGGESTIONS = ["What's the plan for tomorrow?", "Good lunch stop on the way to Udaipur?", "Any fog risk on the drive to Delhi?", "Where should we refuel?"];
@@ -30,15 +34,13 @@ const SUGGESTIONS = ["What's the plan for tomorrow?", "Good lunch stop on the wa
 export function AiDock({ user }: { user: PublicUser }) {
   const open = useUI((s) => s.aiOpen);
   const setOpen = useUI((s) => s.setAiOpen);
-  const storeKey = `hm-ai-${user.id}`;
-  const [msgs, setMsgs] = useState<Msg[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      return JSON.parse(localStorage.getItem(storeKey) ?? "[]");
-    } catch {
-      return [];
-    }
-  });
+  const legacyKey = `hm-ai-${user.id}`; // chats used to live only in this browser
+  const chatKey = `hm-ai-chat-${user.id}`;
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [chatId, setChatId] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const dirty = useRef(false);
   const [model, setModel] = useState<"haiku" | "sonnet" | null>(() => (typeof window === "undefined" ? null : (localStorage.getItem("hm-ai-model") as "haiku" | "sonnet" | null)));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,9 +54,65 @@ export function AiDock({ user }: { user: PublicUser }) {
   const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => api<UsageInfo>("/api/ai/usage"), enabled: open, staleTime: 60_000 });
   const effModel = model ?? (usage.data?.defaultModel === "claude-sonnet-5-5" ? "sonnet" : "haiku");
 
+  const chats = useQuery({ queryKey: ["ai-chats"], queryFn: () => api<{ chats: ChatSummary[] }>("/api/ai/chats"), enabled: open, staleTime: 30_000 });
+
+  // First open: reopen the chat this browser last used, else the newest one on the account
+  // (so another browser picks up where you left off). Old browser-only chats are uploaded once.
   useEffect(() => {
-    localStorage.setItem(storeKey, JSON.stringify(msgs.slice(-40)));
-  }, [msgs, storeKey]);
+    if (!open || loaded || !chats.data) return;
+    const list = chats.data.chats;
+    const remembered = Number(localStorage.getItem(chatKey)) || null;
+    const target = list.find((c) => c.id === remembered) ?? list[0];
+    const legacy = localStorage.getItem(legacyKey);
+    let job: Promise<void>;
+    if (target) job = loadChat(target.id);
+    else if (legacy && legacy !== "[]") {
+      const old = JSON.parse(legacy) as Msg[];
+      job = api<{ id: number }>("/api/ai/chats", { method: "POST", json: { title: titleOf(old), messages: old } }).then((r) => {
+        setChatId(r.id);
+        setMsgs(old);
+        qc.invalidateQueries({ queryKey: ["ai-chats"] });
+      });
+    } else job = Promise.resolve();
+    void job.finally(() => {
+      localStorage.removeItem(legacyKey);
+      setLoaded(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loaded, chats.data]);
+
+  // Save after each finished reply / card change.
+  useEffect(() => {
+    if (busy || !dirty.current || !msgs.length) return;
+    dirty.current = false;
+    const body = { title: titleOf(msgs), messages: msgs.slice(-200) };
+    const save = chatId
+      ? api(`/api/ai/chats/${chatId}`, { method: "PUT", json: body })
+      : api<{ id: number }>("/api/ai/chats", { method: "POST", json: body }).then((r) => {
+          setChatId(r.id);
+          localStorage.setItem(chatKey, String(r.id));
+        });
+    void save.then(() => qc.invalidateQueries({ queryKey: ["ai-chats"] })).catch((e: Error) => toast.error(`Couldn't save the chat: ${e.message}`));
+  }, [busy, msgs, chatId, chatKey, qc]);
+
+  async function loadChat(id: number) {
+    const c = await api<{ id: number; messages: Msg[] }>(`/api/ai/chats/${id}`);
+    setChatId(c.id);
+    setMsgs(c.messages);
+    localStorage.setItem(chatKey, String(c.id));
+  }
+  const newChat = () => {
+    abort.current?.abort();
+    setChatId(null);
+    setMsgs([]);
+    setShowHistory(false);
+    localStorage.removeItem(chatKey);
+  };
+  const removeChat = async (id: number) => {
+    await api(`/api/ai/chats/${id}`, { method: "DELETE" });
+    if (id === chatId) newChat();
+    qc.invalidateQueries({ queryKey: ["ai-chats"] });
+  };
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [msgs, live]);
@@ -67,7 +125,9 @@ export function AiDock({ user }: { user: PublicUser }) {
     setInput("");
     const history = [...msgs, { role: "user" as const, content: q }];
     setMsgs([...history, { role: "assistant", content: "" }]);
+    dirty.current = true;
     setBusy(true);
+    let finished = false;
     const ctrl = new AbortController();
     abort.current = ctrl;
     try {
@@ -112,9 +172,12 @@ export function AiDock({ user }: { user: PublicUser }) {
             qc.setQueryData<UsageInfo>(["ai-usage"], (u) => (u ? { ...u, spentUsd: ev.spentUsd, capUsd: ev.capUsd } : u));
           } else if (ev.type === "error") {
             patchLast((m) => ({ ...m, error: ev.message }));
+          } else if (ev.type === "done") {
+            finished = true;
           }
         }
       }
+      if (!finished) throw new Error("The connection dropped before the answer finished. Ask again (or say “continue”).");
     } catch (e) {
       if ((e as Error).name !== "AbortError") patchLast((m) => ({ ...m, error: (e as Error).message }));
     } finally {
@@ -126,14 +189,21 @@ export function AiDock({ user }: { user: PublicUser }) {
 
   const apply = async (msgIndex: number, p: Proposal) => {
     try {
-      await actions.updateStop(p.stopId, p.patch, `Applied: ${p.summary}`);
+      if (p.kind === "plan") {
+        await api("/api/trip/plan-batch", { method: "POST", json: p.batch });
+        qc.invalidateQueries({ queryKey: ["trip"] });
+        toast(`Applied: ${p.summary}`, { action: { label: "Undo", onClick: () => actions.undo() } });
+      } else await actions.updateStop(p.stopId, p.patch, `Applied: ${p.summary}`);
+      dirty.current = true;
       setMsgs((all) => all.map((m, i) => (i === msgIndex ? { ...m, proposals: m.proposals?.map((x) => (x.id === p.id ? { ...x, status: "applied" } : x)) } : m)));
-    } catch {
-      // toast shown
+    } catch (e) {
+      if (p.kind === "plan") toast.error((e as Error).message);
     }
   };
-  const dismiss = (msgIndex: number, p: Proposal) =>
+  const dismiss = (msgIndex: number, p: Proposal) => {
+    dirty.current = true;
     setMsgs((all) => all.map((m, i) => (i === msgIndex ? { ...m, proposals: m.proposals?.map((x) => (x.id === p.id ? { ...x, status: "dismissed" } : x)) } : m)));
+  };
 
   if (!open) {
     return (
@@ -168,15 +238,43 @@ export function AiDock({ user }: { user: PublicUser }) {
             </button>
           ))}
         </div>
-        <button onClick={() => setMsgs([])} className="ml-auto text-muted-foreground hover:text-foreground" title="Clear chat" aria-label="Clear chat">
-          <Trash2 className="size-3.5" />
+        <button onClick={() => setShowHistory((v) => !v)} className={cn("ml-auto hover:text-foreground", showHistory ? "text-info" : "text-muted-foreground")} title="Earlier chats" aria-label="Earlier chats">
+          <History className="size-3.5" />
+        </button>
+        <button onClick={newChat} className="text-muted-foreground hover:text-foreground" title="New chat" aria-label="New chat">
+          <MessageSquarePlus className="size-3.5" />
         </button>
         <button onClick={() => setOpen(false)} className="text-muted-foreground hover:text-foreground" aria-label="Close">
           <X className="size-4" />
         </button>
       </div>
 
-      <div ref={scroller} className="flex-1 space-y-3 overflow-y-auto p-3">
+      {showHistory && (
+        <div className="flex-1 overflow-y-auto p-2">
+          <div className="hud-label px-1 pb-1">Your chats</div>
+          {!chats.data?.chats.length && <p className="p-3 text-xs text-muted-foreground">No saved chats yet.</p>}
+          <ul className="space-y-0.5">
+            {chats.data?.chats.map((c) => (
+              <li key={c.id} className={cn("group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40", c.id === chatId && "bg-info/10")}>
+                <button
+                  className="min-w-0 flex-1 text-left"
+                  onClick={() => {
+                    abort.current?.abort();
+                    void loadChat(c.id).then(() => setShowHistory(false));
+                  }}
+                >
+                  <span className="block truncate text-sm">{c.title}</span>
+                  <span className="block font-mono text-[10px] text-muted-foreground">{timeAgo(new Date(c.updatedAt))}</span>
+                </button>
+                <button onClick={() => void removeChat(c.id)} className="text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100" aria-label="Delete chat" title="Delete chat">
+                  <Trash2 className="size-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div ref={scroller} className={cn("flex-1 space-y-3 overflow-y-auto p-3", showHistory && "hidden")}>
         {u && !u.configured && <p className="rounded-md bg-warning/10 p-2 text-xs text-warning">AI isn&apos;t configured on the server (ANTHROPIC_API_KEY).</p>}
         {u && u.configured && !u.enabled && <p className="rounded-md bg-warning/10 p-2 text-xs text-warning">The co-pilot is turned off in Admin → Settings.</p>}
         {msgs.length === 0 && (
@@ -220,14 +318,33 @@ export function AiDock({ user }: { user: PublicUser }) {
               )}
               {m.proposals?.map((p) => (
                 <div key={p.id} className={cn("rounded-md border p-2 text-xs", p.status ? "border-border opacity-60" : "border-info/50 bg-info/5")}>
-                  <div className="font-medium">{p.summary}</div>
+                  <div className="font-medium">{p.kind === "plan" ? `Plan: ${p.summary}` : p.summary}</div>
+                  {p.kind === "plan" && (
+                    <>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
+                        {p.lines.map((l, k) => (
+                          <li key={k}>{l}</li>
+                        ))}
+                      </ul>
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[10px] text-muted-foreground">Resulting timetable</summary>
+                        <div className="mt-1 space-y-0.5 font-mono text-[10px] text-muted-foreground">
+                          {p.timetable.map((l, k) => (
+                            <div key={k} className={cn(l.startsWith("##") && "pt-1 text-foreground")}>
+                              {l.replace(/^## /, "")}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    </>
+                  )}
                   {p.impact && <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">{p.impact}</div>}
                   {p.status ? (
                     <div className="mt-1 text-[10px] text-muted-foreground">{p.status === "applied" ? "Applied (undo with Ctrl+Z)" : "Dismissed"}</div>
                   ) : (
                     <div className="mt-1.5 flex gap-1.5">
                       <Button size="xs" onClick={() => apply(i, p)}>
-                        <Check /> Apply
+                        <Check /> {p.kind === "plan" ? "Apply all" : "Apply"}
                       </Button>
                       <Button size="xs" variant="ghost" onClick={() => dismiss(i, p)}>
                         Dismiss

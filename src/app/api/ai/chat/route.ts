@@ -24,7 +24,13 @@ How to work:
 - When recommending places, search first so they appear on the map, then add the best one or two only if the user asked you to add.
 - Be brief and concrete: short paragraphs or bullets, times like 14:30, distances in km, money in ₹. No filler.
 - Indian road sense: avoid night driving on highways where possible, fog on northern highways in Dec–Feb mornings, plan breaks every 2–3 hours.
-- If you don't know, say so. Never make up prices, timings or phone numbers.`;
+- If you don't know, say so. Never make up prices, timings or phone numbers.
+
+Planning a day or a city (several stops):
+- Work out a realistic order using opening hours and the best time for each place (e.g. palaces in the morning before crowds, lakes/ghats at sunset, markets in the evening). Include lunch (~1 h) and dinner (~1–1.5 h) as meal stops near where you'll be, plus 15–30 min buffers for parking, tickets and city traffic.
+- add_stop any places that aren't in the trip yet (searching first so you have a place_id), then use propose_plan: try it with preview_only=true, fix any problems the timetable shows, then make ONE final propose_plan call with preview_only=false.
+- In your reply, give the plan day by day with times (arrive–leave, what to do there, why that time), then the one or two assumptions the user should confirm. Don't ask questions you can answer with a sensible assumption; state the assumption instead.
+- Never stop after only reading the trip or searching: always finish with a plan or a clear answer.`;
 
 const msgSchema = z.object({
   messages: z
@@ -52,7 +58,7 @@ function compact(history: { role: "user" | "assistant"; content: string }[]): An
   return out;
 }
 
-const MAX_STEPS = 8;
+const MAX_STEPS = 16;
 
 export const POST = handler(async (req: NextRequest) => {
   const user = await requireUser();
@@ -62,9 +68,24 @@ export const POST = handler(async (req: NextRequest) => {
   const [model, effort] = await Promise.all([chosenModel(body.model ?? null), chosenEffort()]);
 
   const enc = new TextEncoder();
+  let closed = false;
   const stream = new ReadableStream<Uint8Array>({
+    cancel() {
+      closed = true; // the browser went away; stop writing
+    },
     async start(controller) {
-      const emit = (e: AiEvent) => controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
+      const send = (chunk: string) => {
+        if (closed) return;
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          closed = true;
+        }
+      };
+      const emit = (e: AiEvent) => send(`data: ${JSON.stringify(e)}\n\n`);
+      // Keep the connection alive while tools and web searches run: proxies (Cloudflare)
+      // drop a response that sends nothing for ~100 s.
+      const ping = setInterval(() => send(`: ping\n\n`), 10_000);
       const usage = emptyUsage();
       try {
         const db = await getDb();
@@ -130,7 +151,11 @@ export const POST = handler(async (req: NextRequest) => {
         const cost = costUsd(model, usage);
         emit({ type: "usage", costUsd: cost, spentUsd: spent + cost, capUsd: cap, model });
         emit({ type: "done" });
-        controller.close();
+        clearInterval(ping);
+        if (!closed) {
+          closed = true;
+          controller.close();
+        }
       }
     },
   });

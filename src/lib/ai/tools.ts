@@ -16,6 +16,7 @@ import { computePlan, type PlanInputs } from "@/lib/trip/plan-server";
 import { etaAlong, fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
 import { addStop, getRegion, toStopDTO } from "@/lib/trip/service";
 import type { StopDTO, TripPlan } from "@/lib/trip/types";
+import { applyBatch, istIso, type PlanBatch } from "@/lib/trip/plan-batch";
 import { getNotes } from "./place-notes";
 import { placeKeyOf } from "./place-notes-types";
 
@@ -31,7 +32,8 @@ export type AiEvent =
 
 export type AiPlace = { placeId: string | null; name: string; lat: number; lng: number; address: string | null; rating: number | null; note?: string };
 
-export type Proposal = {
+export type StopProposal = {
+  kind?: "stop";
   id: string;
   stopId: number;
   stopName: string;
@@ -39,6 +41,20 @@ export type Proposal = {
   summary: string;
   impact: string | null;
 };
+
+/** Several edits at once (a day plan): applied together, one undo step. */
+export type PlanProposal = {
+  kind: "plan";
+  id: string;
+  summary: string;
+  lines: string[];
+  batch: PlanBatch;
+  impact: string | null;
+  /** The resulting timetable of the journeys it touches. */
+  timetable: string[];
+};
+
+export type Proposal = StopProposal | PlanProposal;
 
 export type ToolCtx = {
   user: User;
@@ -144,6 +160,50 @@ export const TOOLS: Anthropic.Tool[] = [
     description: "Range per tank and where to refuel along the route, from the car's tank, mileage and reserve.",
     input_schema: { type: "object", properties: {} },
   },
+  {
+    name: "propose_plan",
+    description: `Plan several stops at once (e.g. a day or a city): minutes at each stop, fixed leave times, overnights, accepting your own add_stop suggestions, turning stops on/off, and the visiting order of a leg.
+Returns the resulting timetable and any new schedule problems, so you can check the times. Use preview_only=true to try drafts privately; then call once with preview_only=false to show the user ONE card they apply in a click (one undo step).
+How the schedule works: a journey goes city to city (main cities are 'anchors'); other stops belong to the leg after the city they follow. A stop's leave time = arrival + minutes there, unless leave_at is set (then it leaves exactly then) or it's overnight (then it leaves next morning at the trip's day start). To visit places in a city over several days, put them on the leg that starts at that city, order them, and mark the last stop of each day overnight (or add a hotel stop). Meals are stops too (kind meal).`,
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short name, e.g. 'Udaipur 1–2 Jan + Kumbhalgarh'" },
+        preview_only: { type: "boolean", description: "true = just return the timetable, don't show the user a card" },
+        changes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              stop_id: { type: "integer" },
+              dwell_min: { type: "integer", description: "Minutes spent there" },
+              leave_at: { type: "string", description: "Fixed leave time, YYYY-MM-DDTHH:MM in IST" },
+              clear_leave_at: { type: "boolean" },
+              overnight: { type: "boolean" },
+              enabled: { type: "boolean" },
+              priority: { type: "string", enum: ["primary", "secondary"] },
+              accept: { type: "boolean", description: "Make an AI suggestion a real must-do stop" },
+            },
+            required: ["stop_id"],
+          },
+        },
+        orders: {
+          type: "array",
+          description: "Visiting order for a leg: list ALL non-city stops of that leg in order",
+          items: {
+            type: "object",
+            properties: {
+              journey_id: { type: "integer" },
+              after_city_id: { type: "integer", description: "The main city (anchor) the leg starts from" },
+              stop_ids: { type: "array", items: { type: "integer" } },
+            },
+            required: ["journey_id", "after_city_id", "stop_ids"],
+          },
+        },
+      },
+      required: ["title"],
+    },
+  },
 ];
 
 /** Short label shown in the chat while a tool runs. */
@@ -158,6 +218,7 @@ export const TOOL_LABEL: Record<string, string> = {
   eta_at_point: "Working out the ETA",
   get_friend_locations: "Checking the crew",
   plan_fuel: "Planning fuel",
+  propose_plan: "Drafting the plan",
   web_search: "Searching the web",
 };
 
@@ -204,7 +265,12 @@ async function impact(ctx: ToolCtx, stops: StopDTO[]): Promise<string | null> {
         const was = before.get(st.stopId);
         return st.arriveAt != null && was != null && Math.abs(st.arriveAt - was) >= 5 * 60_000;
       });
-      if (moved) bits.push(`arrive ${name(moved.stopId)} ${fmtTime(moved.arriveAt!)} instead of ${fmtTime(before.get(moved.stopId)!)}`);
+      if (moved) {
+        const was = before.get(moved.stopId)!;
+        const sameTime = fmtTime(moved.arriveAt!) === fmtTime(was);
+        const f = sameTime || Math.abs(moved.arriveAt! - was) > 12 * 3600_000 ? fmtDateTime : fmtTime;
+        bits.push(`arrive ${name(moved.stopId)} ${f(moved.arriveAt!)} instead of ${f(was)}`);
+      }
       const shift = Math.round((jb.endAt - ja.endAt) / 60_000);
       const endId = jb.stops.at(-1)?.stopId;
       if (Math.abs(shift) >= 5 && endId != null && endId !== moved?.stopId) bits.push(`reach ${name(endId)} ${fmtDateTime(jb.endAt)} (${shift > 0 ? "+" : "−"}${formatDuration(Math.abs(shift) * 60)})`);
@@ -308,7 +374,7 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
         .parse(input);
       const s = ctx.inp.stops.find((x) => x.id === a.stop_id);
       if (!s) return { error: `No stop ${a.stop_id}` };
-      const patch: Proposal["patch"] = {};
+      const patch: StopProposal["patch"] = {};
       if (a.enabled !== undefined) patch.enabled = a.enabled;
       if (a.priority) patch.priority = a.priority;
       if (a.dwell_min !== undefined) patch.dwellMin = a.dwell_min;
@@ -323,7 +389,7 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
       ]
         .filter(Boolean)
         .join(", ");
-      const proposal: Proposal = { id: crypto.randomUUID(), stopId: s.id, stopName: s.name, patch, summary: `${s.name}: ${summary}`, impact: await impact(ctx, variant) };
+      const proposal: StopProposal = { id: crypto.randomUUID(), stopId: s.id, stopName: s.name, patch, summary: `${s.name}: ${summary}`, impact: await impact(ctx, variant) };
       ctx.emit({ type: "proposal", proposal });
       return { proposed: proposal.summary, impact: proposal.impact, status: "shown to the user as a preview; not applied until they click Apply" };
     }
@@ -404,6 +470,9 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
       };
     }
 
+    case "propose_plan":
+      return proposePlan(input, ctx);
+
     case "plan_fuel": {
       const car = ctx.inp.car;
       if (!car || car.mileageKmpl <= 0) return { error: "No car set up (Trip Setup → car)" };
@@ -416,4 +485,91 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
     }
   }
   return { error: `Unknown tool ${name}` };
+}
+
+const WD = (ms: number) => new Date(ms + 330 * 60_000).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
+/** Plain timetable lines for one journey of a schedule. */
+function timetable(schedule: Schedule, stops: StopDTO[], journeyId: number): string[] {
+  const js = schedule.journeys.find((j) => j.journeyId === journeyId);
+  if (!js) return [];
+  const name = (id: number) => stops.find((s) => s.id === id)?.name ?? `#${id}`;
+  return js.stops.map((st, i) => {
+    const leg = js.legs.find((l) => l.toId === st.stopId && l.fromId === js.stops[i - 1]?.stopId);
+    const drive = leg ? `(drive ${formatDuration(leg.durationSec)}) ` : "";
+    const a = st.arriveAt != null ? `${WD(st.arriveAt)} ${fmtTime(st.arriveAt)}` : "start";
+    const d = st.departAt != null ? (st.arriveAt != null && WD(st.departAt) === WD(st.arriveAt) ? fmtTime(st.departAt) : `${WD(st.departAt)} ${fmtTime(st.departAt)}`) : "end";
+    const why = st.hold === "overnight" || st.hold === "hotel" ? " overnight" : st.hold === "fixed" ? " fixed leave" : st.waitMin ? ` waits ${st.waitMin}m` : "";
+    return `${drive}[${st.stopId}] ${a} → ${d} ${name(st.stopId)}${why}`;
+  });
+}
+
+async function proposePlan(input: Record<string, unknown>, ctx: ToolCtx) {
+  const a = z
+    .object({
+      title: z.string().min(1).max(200),
+      preview_only: z.boolean().optional(),
+      changes: z
+        .array(
+          z.object({
+            stop_id: id,
+            dwell_min: z.number().int().min(0).max(4320).optional(),
+            leave_at: z.string().max(40).optional(),
+            clear_leave_at: z.boolean().optional(),
+            overnight: z.boolean().optional(),
+            enabled: z.boolean().optional(),
+            priority: z.enum(["primary", "secondary"]).optional(),
+            accept: z.boolean().optional(),
+          }),
+        )
+        .max(60)
+        .optional(),
+      orders: z.array(z.object({ journey_id: id, after_city_id: id, stop_ids: z.array(id).min(1).max(25) })).max(10).optional(),
+    })
+    .parse(input);
+  const batch: PlanBatch = {
+    title: a.title,
+    changes: (a.changes ?? []).map((c) => ({
+      stopId: c.stop_id,
+      dwellMin: c.dwell_min,
+      fixedDepartAt: c.leave_at ? istIso(c.leave_at) : c.clear_leave_at ? null : undefined,
+      overnight: c.overnight,
+      enabled: c.enabled,
+      priority: c.priority,
+      accept: c.accept,
+    })),
+    orders: (a.orders ?? []).map((o) => ({ journeyId: o.journey_id, fromAnchorId: o.after_city_id, stopIds: o.stop_ids })),
+  };
+  let stops: StopDTO[];
+  try {
+    stops = applyBatch(ctx.inp.stops, batch);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const { schedule } = await computePlan(ctx.inp, stops);
+  const touched = new Set([...batch.changes.map((c) => stops.find((s) => s.id === c.stopId)?.journeyId), ...batch.orders.map((o) => o.journeyId)].filter((x): x is number => x != null));
+  const table = [...touched].flatMap((jid) => [`## ${ctx.inp.journeys.find((j) => j.id === jid)?.name ?? jid}`, ...timetable(schedule, stops, jid)]);
+  const problems = schedule.conflicts.filter((c) => c.level !== "info" && !ctx.schedule.conflicts.some((x) => x.message === c.message)).map((c) => c.message);
+  const imp = await impact(ctx, stops);
+  if (a.preview_only) return { timetable: table, new_problems: problems, impact: imp, status: "preview only — nothing shown to the user yet" };
+
+  const name = (sid: number) => stops.find((s) => s.id === sid)?.name ?? `#${sid}`;
+  const lines = [
+    ...batch.orders.map((o) => `Order after ${name(o.fromAnchorId)}: ${o.stopIds.map(name).join(" → ")}`),
+    ...batch.changes.map((c) => {
+      const bits = [
+        c.accept && "add to route",
+        c.enabled !== undefined && (c.enabled ? "turn on" : "turn off"),
+        c.priority && (c.priority === "primary" ? "must-do" : "optional"),
+        c.dwellMin !== undefined && `stay ${formatDuration(c.dwellMin * 60)}`,
+        c.fixedDepartAt && `leave ${fmtDateTime(Date.parse(c.fixedDepartAt))}`,
+        c.fixedDepartAt === null && "no fixed leave time",
+        c.overnight !== undefined && (c.overnight ? "overnight" : "no overnight"),
+      ].filter(Boolean);
+      return `${name(c.stopId)}: ${bits.join(", ")}`;
+    }),
+  ];
+  const proposal: PlanProposal = { kind: "plan", id: crypto.randomUUID(), summary: a.title, lines, batch, impact: imp, timetable: table };
+  ctx.emit({ type: "proposal", proposal });
+  return { proposed: a.title, timetable: table, new_problems: problems, impact: imp, status: "shown to the user as one card; not applied until they click Apply" };
 }
