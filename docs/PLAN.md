@@ -372,3 +372,5 @@ APP_URL=https://trip.z0xm.com
 - Car specs (tank size, mileage, fuel type) — entered in-app in Phase 2/5.
 - Trip dates & anchors — entered in-app via Trip Setup.
 - Google Cloud project + keys — needed before Phase 1 map work (can develop with a placeholder until then).
+
+- **MCP server (future, not built):** expose the trip tools to Claude / Gemini apps (incl. Android) via MCP so people can use their own subscriptions. Design and trade-offs in [MCP-PLAN.md](MCP-PLAN.md).
