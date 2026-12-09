@@ -42,6 +42,7 @@ import { useUI, type Panel as PanelId } from "@/components/trip/store";
 import { useIsMobile } from "@/components/trip/use-mobile";
 import { useCosts, usePlan, useSchedule, useTrip, useTripActions, useViewData, type ViewData } from "@/components/trip/use-trip";
 import { ViewToggle } from "@/components/trip/view-toggle";
+import { BackupPlanBanner } from "@/components/trip/plan-switcher";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { PublicUser } from "@/lib/auth/session";
@@ -210,7 +211,10 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       {/* Mission bar: progress, next stop, who's where */}
       {bundle?.trip && (
         <div className="pointer-events-none absolute inset-x-3 top-[4.25rem] z-10 flex justify-center md:left-[21.5rem]">
-          <MissionBar bundle={bundle} view={view} schedule={schedule} />
+          <div className="flex w-full max-w-2xl flex-col items-center gap-2">
+            <MissionBar bundle={bundle} view={view} schedule={schedule} />
+            {user && <BackupPlanBanner bundle={bundle} />}
+          </div>
         </div>
       )}
 

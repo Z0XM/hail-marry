@@ -5,6 +5,8 @@ import { hasGoogle } from "@/lib/geo/google";
 import { getSetting } from "@/lib/settings";
 import { loadBookings } from "./bookings";
 import { applyTraffic, buildTripPlan } from "./planner";
+import { overlayPlans } from "./plan-variants";
+import { backupSettings, viewedBackups } from "./plan-view";
 import { buildSchedule } from "./schedule";
 import { getActiveTrip, loadJourneys, loadStops, toJourneyDTO, toStopDTO } from "./service";
 import type { CarDTO, StopDTO, TripDTO } from "./types";
@@ -14,14 +16,17 @@ export async function loadPlanInputs(db?: DB) {
   db ??= await getDb();
   const trip = await getActiveTrip(db);
   if (!trip) return null;
-  const [journeyRows, stopRows, car, timing, bookings] = await Promise.all([
+  const [journeyRows, stopRows, car, timing, bookings, backups] = await Promise.all([
     loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0] ?? null) : null,
     getSetting("timing"),
     loadBookings(db, trip.id, null),
+    viewedBackups(db, trip.id),
   ]);
-  return { trip, journeys: journeyRows.map(toJourneyDTO), stops: stopRows.map(toStopDTO), car: car as CarDTO | null, timing, bookings };
+  // Follows the plans this browser is viewing (default plan otherwise).
+  const { journeys, stops } = overlayPlans(journeyRows.map(toJourneyDTO), stopRows.map(toStopDTO), backupSettings(backups));
+  return { trip, journeys, stops, car: car as CarDTO | null, timing, bookings, viewing: [...backups.values()].map((r) => ({ journeyId: r.journeyId, name: r.name })) };
 }
 
 export type PlanInputs = NonNullable<Awaited<ReturnType<typeof loadPlanInputs>>>;

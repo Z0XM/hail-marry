@@ -12,6 +12,7 @@ const TABLES = {
   cars: schema.cars,
   trips: schema.trips,
   journeys: schema.journeys,
+  journeyPlans: schema.journeyPlans,
   stops: schema.stops,
   travellers: schema.travellers,
   bookings: schema.bookings,

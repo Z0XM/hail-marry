@@ -8,6 +8,8 @@ import { isAllowed, regionBounds } from "@/lib/geo/region";
 import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
 import { applyBatch, BATCH_FIELDS, type PlanBatch } from "./plan-batch";
+import { backupSettings, loadPlanRows, pickBackups, readPlanView, settingsOf, toPlanDTO, viewedBackups, writePlanStops } from "./plan-view";
+import { overlayPlans, PLAN_FIELDS, stopInPlan, type PlanStopFields } from "./plan-variants";
 import { bestJourneyFor } from "./planner";
 import { loadBookings } from "./bookings";
 import { DEFAULT_EXTRAS } from "./costs";
@@ -85,10 +87,10 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
   const [region, timing] = await Promise.all([getRegion(), getSetting("timing")]);
   const trip = await getActiveTrip(db);
   if (!trip) {
-    return { trip: null, car: null, journeys: [], stops: [], notes: [], bookings: [], travellers: [], expenses: [], fuelLogs: [], checklists: [], photos: [], timing, region, canUndo: false, canRedo: false };
+    return { trip: null, car: null, journeys: [], stops: [], plans: [], planView: {}, notes: [], bookings: [], travellers: [], expenses: [], fuelLogs: [], checklists: [], photos: [], timing, region, canUndo: false, canRedo: false };
   }
 
-  const [journeys, stops, car, notes, changes, bookings, travellers, ledger] = await Promise.all([
+  const [journeys, stops, car, notes, changes, bookings, travellers, ledger, planRows, view] = await Promise.all([
     loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0]) : null,
@@ -99,14 +101,25 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     loadBookings(db, trip.id, viewer),
     viewer ? loadTravellers(db, trip.id) : [],
     viewer ? loadLedger(db, trip.id) : { expenses: [], fuelLogs: [], checklists: [], photos: [] },
+    loadPlanRows(db, trip.id),
+    viewer ? readPlanView() : {},
   ]);
+  // Public visitors always see the default plan.
+  const backups = pickBackups(planRows, view);
+  const shown = overlayPlans(
+    journeys.map(toJourneyDTO),
+    stops.filter((s) => viewer || s.state === "accepted").map(toStopDTO),
+    backupSettings(backups),
+  );
 
   return {
     trip: toTripDTO(trip),
     car: car ? toCarDTO(car) : null,
-    journeys: journeys.map(toJourneyDTO),
+    journeys: shown.journeys,
     // Public visitors don't see AI suggestions that the crew hasn't accepted.
-    stops: stops.filter((s) => viewer || s.state === "accepted").map(toStopDTO),
+    stops: shown.stops,
+    plans: planRows.map(toPlanDTO),
+    planView: Object.fromEntries([...backups].map(([j, r]) => [j, r.id])),
     notes,
     bookings,
     travellers,
@@ -295,18 +308,25 @@ export async function addStop(user: User, input: StopInput, viaAi = false) {
   journeyId ??= bestJourneyFor(input, journeys.map(toJourneyDTO), all.map(toStopDTO));
   if (!journeyId) throw new HttpError(409, "Set up a journey first");
   const maxOrder = Math.max(0, ...all.map((s) => s.order));
+  // Added while looking at a backup plan: on in that plan only (off in the default).
+  const backup = (await viewedBackups(db, trip.id)).get(journeyId);
   const [stop] = await db
     .insert(schema.stops)
-    .values({ ...input, journeyId, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
+    .values({ ...input, ...(backup ? { enabled: false } : {}), journeyId, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
     .returning();
+  let planAfter = null;
+  if (backup) {
+    const dto = toStopDTO(stop);
+    planAfter = await writePlanStops(db, backup, new Map([[stop.id, { enabled: input.enabled ?? true }]]), new Map([[stop.id, dto]]));
+  }
   await recordChange(db, {
     tripId: trip.id,
     userId: user.id,
     viaAi,
     action: "add_stop",
-    summary: `Added ${stop.name}`,
-    before: { stops: [] },
-    after: { stops: [stop] as never },
+    summary: `Added ${stop.name}${backup ? ` to ${backup.name}` : ""}`,
+    before: { stops: [], ...(backup ? { journeyPlans: [backup] as never } : {}) },
+    after: { stops: [stop] as never, ...(planAfter ? { journeyPlans: [planAfter] as never } : {}) },
   });
   return stop;
 }
@@ -344,6 +364,29 @@ export async function updateStop(user: User, id: number, patch: StopPatch, viaAi
     const journeys = await loadJourneys(db, trip.id);
     if (!journeys.some((j) => j.id === patch.journeyId)) throw new HttpError(400, "Unknown journey");
     patch = { ...patch, segment: null, orderLocked: false }; // its leg/order meant nothing in the other journey
+  }
+  // Looking at a backup plan: plan fields (on/off, order, stay, leave time…) go to that plan only.
+  const backup = patch.journeyId === undefined || patch.journeyId === before.journeyId ? (await viewedBackups(db, trip.id)).get(before.journeyId) : undefined;
+  if (backup) {
+    const planPart: Partial<PlanStopFields> = {};
+    const shared: StopPatch = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if ((PLAN_FIELDS as readonly string[]).includes(k)) Object.assign(planPart, { [k]: v instanceof Date ? v.toISOString() : v });
+      else Object.assign(shared, { [k]: v });
+    }
+    const after = Object.keys(shared).length ? (await db.update(schema.stops).set(shared).where(eq(schema.stops.id, id)).returning())[0] : before;
+    const seen = stopInPlan(toStopDTO(before), settingsOf(backup));
+    const planAfter = Object.keys(planPart).length ? await writePlanStops(db, backup, new Map([[id, planPart]]), new Map([[id, seen]])) : backup;
+    await recordChange(db, {
+      tripId: trip.id,
+      userId: user.id,
+      viaAi,
+      action: "update_stop",
+      summary: `${backup.name}: ${describe(before, patch)}`,
+      before: { stops: [before] as never, journeyPlans: [backup] as never },
+      after: { stops: [after] as never, journeyPlans: [planAfter] as never },
+    });
+    return after;
   }
   const [after] = await db.update(schema.stops).set(patch).where(eq(schema.stops.id, id)).returning();
   await recordChange(db, {
@@ -387,6 +430,22 @@ export async function setSegmentOrder(user: User, segment: number, orderedIds: n
   const before = await db.select().from(schema.stops).where(and(eq(schema.stops.tripId, trip.id), inArray(schema.stops.id, ids)));
   if (before.length !== ids.length || before.some((s) => s.kind === "anchor") || new Set(before.map((s) => s.journeyId)).size > 1) {
     throw new HttpError(400, "Bad stop list");
+  }
+  const backup = (await viewedBackups(db, trip.id)).get(before[0].journeyId);
+  if (backup) {
+    const seen = new Map(before.map((r) => [r.id, stopInPlan(toStopDTO(r), settingsOf(backup))]));
+    const base = Math.min(...[...seen.values()].map((s) => s.order));
+    const updates = new Map<number, Partial<PlanStopFields>>(ids.map((id, i) => [id, orderedIds ? { order: base + i, orderLocked: true, segment } : { orderLocked: false }]));
+    const planAfter = await writePlanStops(db, backup, updates, seen);
+    await recordChange(db, {
+      tripId: trip.id,
+      userId: user.id,
+      action: "reorder",
+      summary: `${backup.name}: ${orderedIds ? `pinned stop order on leg ${segment + 1}` : `auto-ordering leg ${segment + 1}`}`,
+      before: { journeyPlans: [backup] as never },
+      after: { journeyPlans: [planAfter] as never },
+    });
+    return;
   }
   const base = Math.min(...before.map((s) => s.order));
   for (const [i, id] of ids.entries()) {
@@ -469,15 +528,28 @@ export async function addStopsBulk(
     });
     taken.push({ ...rows.at(-1)!, placeId: p.placeId ?? null } as never);
   }
+  // Journeys showing a backup plan get the new places in that plan only.
+  const backups = await viewedBackups(db, trip.id);
+  for (const r of rows) if (backups.has(r.journeyId)) Object.assign(r, { enabled: false });
   const added = rows.length ? await db.insert(schema.stops).values(rows).returning() : [];
+  const plansBefore = [];
+  const plansAfter = [];
+  for (const [journeyId, row] of backups) {
+    const mine = added.filter((s) => s.journeyId === journeyId);
+    if (!mine.length) continue;
+    plansBefore.push(row);
+    plansAfter.push(
+      await writePlanStops(db, row, new Map(mine.map((s) => [s.id, { enabled: true }])), new Map(mine.map((s) => [s.id, toStopDTO(s)]))),
+    );
+  }
   if (added.length) {
     await recordChange(db, {
       tripId: trip.id,
       userId: user.id,
       action: "add_stops",
       summary: `Added ${added.length} optional stop${added.length > 1 ? "s" : ""}${opts.label ? ` from “${opts.label}”` : ""}`,
-      before: { stops: [] },
-      after: { stops: added as never },
+      before: { stops: [], journeyPlans: plansBefore as never },
+      after: { stops: added as never, journeyPlans: plansAfter as never },
     });
   }
   return { added: added.length, duplicates, outside };
@@ -488,7 +560,8 @@ export async function applyPlanBatch(user: User, batch: PlanBatch, viaAi = true)
   const db = await getDb();
   const trip = await requireActiveTrip(db);
   const rows = await loadStops(db, trip.id);
-  const current = rows.map(toStopDTO);
+  const backups = await viewedBackups(db, trip.id);
+  const current = overlayPlans([], rows.map(toStopDTO), backupSettings(backups)).stops;
   let next: StopDTO[];
   try {
     next = applyBatch(current, batch);
@@ -500,16 +573,46 @@ export async function applyPlanBatch(user: User, batch: PlanBatch, viaAi = true)
   const prev = new Map(current.map((s) => [s.id, s]));
   const before: Stop[] = [];
   const after: Stop[] = [];
+  const planUpdates = new Map<number, Map<number, Partial<PlanStopFields>>>();
+  let changed = 0;
   for (const s of next) {
     const p = prev.get(s.id)!;
     const patch: Record<string, unknown> = {};
-    for (const f of BATCH_FIELDS) if (s[f] !== p[f]) patch[f] = f === "fixedDepartAt" ? (s.fixedDepartAt ? new Date(s.fixedDepartAt) : null) : s[f];
+    for (const f of BATCH_FIELDS) if (s[f] !== p[f]) patch[f] = s[f];
     if (!Object.keys(patch).length) continue;
+    changed++;
+    // In a backup plan (and staying in its journey), plan fields go to the plan; the rest is shared.
+    const backup = s.journeyId === p.journeyId ? backups.get(p.journeyId) : undefined;
+    const shared: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (backup && (PLAN_FIELDS as readonly string[]).includes(k)) {
+        const m = planUpdates.get(p.journeyId) ?? new Map();
+        m.set(s.id, { ...m.get(s.id), [k]: v });
+        planUpdates.set(p.journeyId, m);
+      } else shared[k] = k === "fixedDepartAt" ? (v ? new Date(v as string) : null) : v;
+    }
+    if (!Object.keys(shared).length) continue;
     before.push(rows.find((r) => r.id === s.id)!);
-    const [row] = await db.update(schema.stops).set(patch).where(eq(schema.stops.id, s.id)).returning();
+    const [row] = await db.update(schema.stops).set(shared).where(eq(schema.stops.id, s.id)).returning();
     after.push(row);
   }
-  if (!after.length) return 0;
-  await recordChange(db, { tripId: trip.id, userId: user.id, viaAi, action: "plan_batch", summary: `Plan: ${batch.title}`, before: { stops: before as never }, after: { stops: after as never } });
-  return after.length;
+  if (!changed) return 0;
+  const plansBefore = [];
+  const plansAfter = [];
+  for (const [journeyId, updates] of planUpdates) {
+    const row = backups.get(journeyId)!;
+    plansBefore.push(row);
+    plansAfter.push(await writePlanStops(db, row, updates, prev));
+  }
+  const where = planUpdates.size ? ` (${[...planUpdates.keys()].map((j) => backups.get(j)!.name).join(", ")})` : "";
+  await recordChange(db, {
+    tripId: trip.id,
+    userId: user.id,
+    viaAi,
+    action: "plan_batch",
+    summary: `Plan: ${batch.title}${where}`,
+    before: { stops: before as never, journeyPlans: plansBefore as never },
+    after: { stops: after as never, journeyPlans: plansAfter as never },
+  });
+  return changed;
 }

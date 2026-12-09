@@ -92,7 +92,10 @@ export const POST = handler(async (req: NextRequest) => {
         const inp = await loadPlanInputs(db);
         if (!inp) throw new Error("No trip yet — set one up first");
         const [{ plan, schedule }, travellers, bookings] = await Promise.all([computePlan(inp), loadTravellers(db, inp.trip.id), loadBookings(db, inp.trip.id, user)]);
-        const snap = tripSnapshot(inp, plan, schedule, { travellers, bookings });
+        const viewing = inp.viewing.map((v) => `${inp.journeys.find((j) => j.id === v.journeyId)?.name}: backup plan "${v.name}"`);
+        const snap =
+          tripSnapshot(inp, plan, schedule, { travellers, bookings }) +
+          (viewing.length ? `\nThe user is viewing ${viewing.join("; ")}. Everything above shows that plan, and your changes go into it only (not the plan the trip follows).` : "");
 
         const history = compact(body.messages);
         const last = history.at(-1)!;

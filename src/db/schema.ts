@@ -446,3 +446,31 @@ export const aiChats = pgTable(
   (t) => [index("ai_chats_user_idx").on(t.userId, t.updatedAt)],
 );
 export type AiChat = typeof aiChats.$inferSelect;
+
+/**
+ * Alternative plans for one journey. The places (stops) are shared by every plan; what differs is
+ * which are on, their order, stay and leave times, and when the journey sets off.
+ * The default plan's values live in the stops/journeys rows themselves (so Live, exports and the
+ * co-pilot follow it); a backup plan keeps its own values in `settings` and is laid over the rows
+ * for whoever is viewing it. Switching the default swaps the two.
+ */
+export const journeyPlans = pgTable(
+  "journey_plans",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    journeyId: integer("journey_id")
+      .notNull()
+      .references(() => journeys.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    order: integer("order").notNull().default(0),
+    isDefault: boolean("is_default").notNull().default(false),
+    /** Backup plans only: { departureAt?, stops: { [stopId]: per-plan fields } }. Empty for the default. */
+    settings: jsonb("settings").notNull().default({ stops: {} }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("journey_plans_journey_idx").on(t.journeyId)],
+);
+export type JourneyPlanRow = typeof journeyPlans.$inferSelect;

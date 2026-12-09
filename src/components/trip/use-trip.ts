@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/fetcher";
 import type { PlaceSummary } from "@/lib/geo/types";
 import { computeCosts, type CostReport } from "@/lib/trip/costs";
+import { formatPlanView, PLAN_VIEW_COOKIE, planShade, type JourneyPlanDTO, type PlanView } from "@/lib/trip/plan-variants";
 import { buildSchedule, type Schedule } from "@/lib/trip/schedule";
 import type { BookingDTO, CostExtras, JourneyDTO, JourneyPlan, NoteDTO, Plan, StopDTO, TripBundle, TripPlan, Visibility } from "@/lib/trip/types";
 import { useUI } from "./store";
@@ -70,7 +71,14 @@ export function useViewData(bundle: TripBundle | undefined, plan: TripPlan | nul
   const view = useUI((s) => s.view);
   return useMemo(() => {
     const all = bundle?.journeys ?? [];
-    const colors = new Map(all.map((j, i) => [j.id, JOURNEY_COLORS[i % JOURNEY_COLORS.length]]));
+    // A journey shown in one of its backup plans takes that plan's shade of the journey colour.
+    const colors = new Map(
+      all.map((j, i) => {
+        const base = JOURNEY_COLORS[i % JOURNEY_COLORS.length];
+        const viewing = bundle?.planView[j.id];
+        return [j.id, viewing ? planColor(bundle!.plans, j.id, viewing, base) : base];
+      }),
+    );
     const shown = view === "all" || !all.some((j) => j.id === view) ? all : all.filter((j) => j.id === view);
     const journeys = shown.map((j) => ({ ...j, color: colors.get(j.id)!, plan: plan?.journeys.find((p) => p.journeyId === j.id) }));
     const ready = journeys.map((j) => j.plan).filter((p): p is JourneyPlan => !!p?.ready);
@@ -251,5 +259,61 @@ export function useNoteActions() {
     update: (id: number, patch: { body?: string; visibility?: Visibility; pinned?: boolean }) =>
       api(`/api/notes/${id}`, { method: "PATCH", json: patch }).then(refresh, fail),
     remove: (id: number) => api(`/api/notes/${id}`, { method: "DELETE" }).then(refresh, fail),
+  };
+}
+
+/** Plans of one journey in display order. */
+export const plansOf = (plans: JourneyPlanDTO[], journeyId: number) => plans.filter((p) => p.journeyId === journeyId).sort((a, b) => a.order - b.order || a.id - b.id);
+
+export function planColor(plans: JourneyPlanDTO[], journeyId: number, planId: number, base: string) {
+  const i = plansOf(plans, journeyId).findIndex((p) => p.id === planId);
+  return planShade(base, Math.max(0, i));
+}
+
+export function useJourneyColor(bundle: TripBundle | undefined, journeyId: number) {
+  const i = (bundle?.journeys ?? []).findIndex((j) => j.id === journeyId);
+  return JOURNEY_COLORS[Math.max(0, i) % JOURNEY_COLORS.length];
+}
+
+function writePlanView(v: PlanView) {
+  document.cookie = `${PLAN_VIEW_COOKIE}=${formatPlanView(v)}; path=/; max-age=31536000; samesite=lax`;
+}
+
+/** Switch which plan you're looking at, and create / rename / delete / follow plans. */
+export function usePlanActions(bundle: TripBundle | undefined) {
+  const qc = useQueryClient();
+  const trip = useTripActions();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["trip"] });
+  const fail = (e: Error) => {
+    toast.error(e.message);
+    throw e;
+  };
+  const view = (journeyId: number, planId: number | null) => {
+    const next: PlanView = { ...(bundle?.planView ?? {}) };
+    if (planId == null) delete next[journeyId];
+    else next[journeyId] = planId;
+    writePlanView(next);
+    return refresh();
+  };
+  return {
+    view,
+    create: (journeyId: number) =>
+      api<{ plan: JourneyPlanDTO }>("/api/trip/plans", { method: "POST", json: { journeyId } }).then(async (r) => {
+        await view(journeyId, r.plan.id);
+        toast(`Made ${r.plan.name}: a copy you can change freely`, { action: { label: "Undo", onClick: trip.undo } });
+        return r.plan;
+      }, fail),
+    rename: (plan: JourneyPlanDTO, name: string) =>
+      api(`/api/trip/plans/${plan.id}`, { method: "PATCH", json: { name } }).then(refresh, fail),
+    makeDefault: (plan: JourneyPlanDTO) =>
+      api(`/api/trip/plans/${plan.id}`, { method: "PATCH", json: { makeDefault: true } }).then(async () => {
+        await view(plan.journeyId, null);
+        toast(`Now following ${plan.name}`, { action: { label: "Undo", onClick: trip.undo } });
+      }, fail),
+    remove: (plan: JourneyPlanDTO) =>
+      api(`/api/trip/plans/${plan.id}`, { method: "DELETE" }).then(async () => {
+        await view(plan.journeyId, null);
+        toast(`Deleted ${plan.name}`, { action: { label: "Undo", onClick: trip.undo } });
+      }, fail),
   };
 }

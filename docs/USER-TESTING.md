@@ -70,3 +70,12 @@ Tick each box; note anything odd with the device and time.
 
 - [ ] Phone layout: Trip button opens the bottom sheet. The tabs scroll sideways. Log stays laptop-only.
 - [ ] A logged-out visitor sees the map, live positions (if public live is on), masked bookings, no money/lists/AI.
+
+## 8. Alternative plans per journey
+
+1. Stops panel → under a journey's name, click **Add another plan for this journey**. You get chips **Plan A ★** (the one the trip follows) and **Plan B** (a backup, now shown). The route on the map switches to a lighter or darker shade of the journey colour.
+2. In Plan B: turn a place off, change a stay time, use the clock to leave later, or reorder a leg. Click **Plan A**: none of those changes are there.
+3. Add a new place while viewing Plan B. It's on in Plan B and appears under "Turned off" in Plan A.
+4. The banner under the mission bar says you're viewing a backup. **Back to Plan A** returns. **Follow it** makes Plan B the plan you follow: Live, the itinerary for public visitors, and exports switch to it. Plan A keeps how things were. Ctrl+Z undoes the switch.
+5. Use **⋯** to rename (or double-click a chip), make a new plan from this one, or delete a backup. Deleting the last backup takes the journey back to a single plan.
+6. Open the co-pilot while viewing Plan B and ask it to change something. It should edit Plan B only.

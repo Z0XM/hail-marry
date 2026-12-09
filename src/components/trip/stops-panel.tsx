@@ -10,6 +10,7 @@ import { fmtDate, fmtTime, type Schedule, type StopTime } from "@/lib/trip/sched
 import type { Detour, JourneyDTO, PlanLeg, StopDTO, TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 import { LeaveShiftButton, LeaveShifter } from "./leave-shift";
+import { PlanSwitcher } from "./plan-switcher";
 import { useUI } from "./store";
 import { useTripActions, type ViewData } from "./use-trip";
 
@@ -67,6 +68,7 @@ export function StopsPanel({
                 </span>
               )}
             </div>
+            {crew && <PlanSwitcher bundle={bundle} journeyId={j.id} />}
             {schedule.ready && crew && (
               <DepartureShift journey={bundle.journeys.find((x) => x.id === j.id)} bundle={bundle} plan={tripPlan} schedule={schedule} crew={crew} />
             )}

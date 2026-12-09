@@ -1,3 +1,4 @@
+import type { JourneyPlanDTO, PlanView } from "./plan-variants";
 // Shapes shared by server and browser (dates arrive as ISO strings in the browser).
 
 export type StopKind = "anchor" | "visit" | "hotel" | "meal" | "fuel" | "rest" | "custom";
@@ -136,6 +137,10 @@ export type TripBundle = {
   car: CarDTO | null;
   journeys: JourneyDTO[];
   stops: StopDTO[];
+  /** Alternative plans per journey (none = the journey has just its one plan). */
+  plans: JourneyPlanDTO[];
+  /** journeyId → backup plan this viewer is looking at; `stops`/`journeys` already show it. */
+  planView: PlanView;
   notes: NoteDTO[];
   bookings: BookingDTO[];
   /** Crew only (empty for public visitors). */
