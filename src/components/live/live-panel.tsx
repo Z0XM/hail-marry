@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { PublicUser } from "@/lib/auth/session";
 import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { BackgroundTracking } from "./background-tracking";
 import { initials } from "./live-layers";
 import { setDeviceChoice } from "./location-sharer";
 import { STATUS_DOT, STATUS_LABEL } from "./mission-bar";
@@ -49,6 +50,7 @@ export function LivePanel({ user }: { user: PublicUser | null }) {
       {user && sharer.state === "paused" && (
         <p className="mb-2 rounded-md border border-border p-2 text-xs text-muted-foreground">Sharing is paused — others see you as paused. Resume from your name menu.</p>
       )}
+      {user && <BackgroundTracking user={user} />}
       {user && sharer.state === "denied" && (
         <p className="mb-2 rounded-md border border-warning/40 p-2 text-xs text-warning">Location is blocked for this site — allow it in your browser&apos;s site settings.</p>
       )}

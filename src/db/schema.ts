@@ -38,6 +38,8 @@ export const users = pgTable("users", {
   disabled: boolean("disabled").notNull().default(false),
   createdAt: ts("created_at").notNull().defaultNow(),
   lastSeenAt: ts("last_seen_at"),
+  /** sha256 of the background-tracking token (OwnTracks app); null = not set up. */
+  trackingTokenHash: text("tracking_token_hash"),
 });
 
 /** Free-form app settings: ai_model, ai_effort, ai_daily_cap, … */
