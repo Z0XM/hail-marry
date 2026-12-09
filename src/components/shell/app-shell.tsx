@@ -64,6 +64,9 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
   const searchRef = useRef<HTMLInputElement>(null);
   const [list, setList] = useState<ListResult | null>(null);
   const focusSearch = useCallback(() => searchRef.current?.focus(), []);
+  useEffect(() => {
+    void useUI.persist.rehydrate();
+  }, []);
 
   const showPick = useCallback(
     ({ place, allowed }: PickResult) => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { PlaceSummary } from "@/lib/geo/types";
 import type { LiveSnapshot } from "@/lib/live/types";
 import type { NearbyKind, NearbyPlace } from "@/lib/geo/nearby-types";
@@ -94,47 +95,64 @@ export type NoteDraft = {
   label: string;
 };
 
-export const useUI = create<UI>((set) => ({
-  live: null,
-  setLive: (live) => set({ live }),
-  sharer: { state: "off", lastSentAt: null },
-  setSharer: (p) => set((s) => ({ sharer: { ...s.sharer, ...p } })),
-  trailUserId: null,
-  setTrailUserId: (trailUserId) => set({ trailUserId }),
-  mode: "map",
-  setMode: (mode) => set({ mode }),
-  view: "all",
-  setView: (view) => set({ view }),
-  selection: null,
-  select: (selection) => set({ selection }),
-  panel: "stops",
-  setPanel: (panel) => set({ panel }),
-  layers: { notes: true, detours: true, days: false, daypart: false, traffic: false, fuel: true },
-  nearby: null,
-  setNearby: (nearby) => set({ nearby }),
-  driveMode: false,
-  setDriveMode: (driveMode) => set({ driveMode }),
-  aiPlaces: null,
-  setAiPlaces: (aiPlaces) => set({ aiPlaces }),
-  aiOpen: false,
-  setAiOpen: (aiOpen) => set({ aiOpen }),
-  scrub: null,
-  setScrub: (scrub) => set({ scrub }),
-  briefingOpen: false,
-  setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
-  sosOpen: false,
-  setSosOpen: (sosOpen) => set({ sosOpen }),
-  bookingDraft: null,
-  setBookingDraft: (bookingDraft) => set({ bookingDraft }),
-  toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
-  setupOpen: false,
-  setSetupOpen: (setupOpen) => set({ setupOpen }),
-  paletteOpen: false,
-  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
-  mobilePanelOpen: false,
-  setMobilePanelOpen: (mobilePanelOpen) => set({ mobilePanelOpen }),
-  noteDraft: null,
-  setNoteDraft: (noteDraft) => set({ noteDraft }),
-  camera: null,
-  flyTo: (req) => set((s) => ({ camera: { req, seq: (s.camera?.seq ?? 0) + 1 } })),
-}));
+export const useUI = create<UI>()(
+  persist(
+    (set) => ({
+      live: null,
+      setLive: (live) => set({ live }),
+      sharer: { state: "off", lastSentAt: null },
+      setSharer: (p) => set((s) => ({ sharer: { ...s.sharer, ...p } })),
+      trailUserId: null,
+      setTrailUserId: (trailUserId) => set({ trailUserId }),
+      mode: "map",
+      setMode: (mode) => set({ mode }),
+      view: "all",
+      setView: (view) => set({ view }),
+      selection: null,
+      select: (selection) => set({ selection }),
+      panel: "stops",
+      setPanel: (panel) => set({ panel }),
+      layers: { notes: true, detours: true, days: false, daypart: false, traffic: false, fuel: true },
+      nearby: null,
+      setNearby: (nearby) => set({ nearby }),
+      driveMode: false,
+      setDriveMode: (driveMode) => set({ driveMode }),
+      aiPlaces: null,
+      setAiPlaces: (aiPlaces) => set({ aiPlaces }),
+      aiOpen: false,
+      setAiOpen: (aiOpen) => set({ aiOpen }),
+      scrub: null,
+      setScrub: (scrub) => set({ scrub }),
+      briefingOpen: false,
+      setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
+      sosOpen: false,
+      setSosOpen: (sosOpen) => set({ sosOpen }),
+      bookingDraft: null,
+      setBookingDraft: (bookingDraft) => set({ bookingDraft }),
+      toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
+      setupOpen: false,
+      setSetupOpen: (setupOpen) => set({ setupOpen }),
+      paletteOpen: false,
+      setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+      mobilePanelOpen: false,
+      setMobilePanelOpen: (mobilePanelOpen) => set({ mobilePanelOpen }),
+      noteDraft: null,
+      setNoteDraft: (noteDraft) => set({ noteDraft }),
+      camera: null,
+      flyTo: (req) => set((s) => ({ camera: { req, seq: (s.camera?.seq ?? 0) + 1 } })),
+    }),
+    {
+      // Where you were: map/itinerary, Going/Return/All, side-panel tab and map layers survive a reload.
+      name: "hm-ui",
+      version: 1,
+      storage: createJSONStorage(() => localStorage),
+      partialize: (s) => ({ mode: s.mode, view: s.view, panel: s.panel, layers: s.layers }),
+      merge: (saved, current) => {
+        const p = (saved ?? {}) as Partial<UI>;
+        return { ...current, ...p, layers: { ...current.layers, ...(p.layers ?? {}) } };
+      },
+      // Restored after the first render (AppShell), so server and client HTML match.
+      skipHydration: true,
+    },
+  ),
+);
