@@ -101,6 +101,9 @@ export function CommandPalette({ bundle, user, focusSearch }: { bundle: TripBund
           <CommandItem onSelect={run(() => ui.toggleLayer("days"))}>
             <Palette /> {ui.layers.days ? "Colour route by journey" : "Colour route by day"}
           </CommandItem>
+          <CommandItem onSelect={run(() => ui.toggleLayer("daypart"))}>
+            <Palette /> {ui.layers.daypart ? "Stop colouring by time of day" : "Colour route by time of day"}
+          </CommandItem>
           <CommandItem onSelect={run(() => ui.toggleLayer("detours"))}>
             <Eye /> {ui.layers.detours ? "Hide" : "Show"} optional detours
           </CommandItem>

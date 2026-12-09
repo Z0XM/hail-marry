@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { formatDuration, formatKm } from "@/lib/format";
 import { fmtTime, istDay, type Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
+import { DAYPART_INFO, DAYPARTS, type DayPart } from "@/lib/trip/daypart";
 import { cn } from "@/lib/utils";
 import { useWeather } from "@/components/tools/use-weather";
 import { WeatherChip } from "@/components/tools/weather-chip";
@@ -107,9 +108,19 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
     <div className="mx-auto max-w-5xl space-y-3 p-3 pb-28 md:p-4 md:pb-28">
       <div className="sticky top-0 z-[2] -mx-1 flex items-end bg-background/90 px-1 pb-1 pt-1 backdrop-blur">
         <div className="hidden w-28 shrink-0 md:block" />
-        <div className="relative h-4 flex-1 font-mono text-[10px] text-muted-foreground">
+        <div className="relative h-8 flex-1 font-mono text-[10px] text-muted-foreground">
+          {DAYPARTS.map((p) => (
+            <span
+              key={p.from}
+              className="absolute top-0 flex h-3.5 items-center justify-center overflow-hidden rounded-sm text-[9px] uppercase tracking-wider"
+              style={{ left: `${(p.from / 24) * 100}%`, width: `${((p.to - p.from) / 24) * 100}%`, background: `${p.color}26`, color: p.color }}
+              title={`${p.label} · ${DAYPART_INFO[p.part].hours}`}
+            >
+              {p.to - p.from >= 4 ? p.label : DAYPART_INFO[p.part].emoji}
+            </span>
+          ))}
           {[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => (
-            <span key={h} className="absolute -translate-x-1/2" style={{ left: `${(h / 24) * 100}%` }}>
+            <span key={h} className="absolute bottom-0 -translate-x-1/2" style={{ left: `${(h / 24) * 100}%` }}>
               {String(h % 24).padStart(2, "0")}
             </span>
           ))}
@@ -141,9 +152,13 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
             <div className="flex items-start gap-3">
               <div className="hidden w-28 shrink-0 md:block" />
               <div className="relative h-9 flex-1 overflow-hidden rounded-md border border-border bg-muted/20">
-                {/* Night-driving window */}
-                <div className="absolute inset-y-0 bg-sky-400/5" style={{ left: 0, width: `${(nightEnd / 24) * 100}%` }} />
-                <div className="absolute inset-y-0 right-0 bg-sky-400/5" style={{ width: `${((24 - nightStart) / 24) * 100}%` }} />
+                {/* Time of day: morning / afternoon / evening / night */}
+                {DAYPARTS.map((p) => (
+                  <div key={p.from} className="absolute inset-y-0" style={{ left: `${(p.from / 24) * 100}%`, width: `${((p.to - p.from) / 24) * 100}%`, background: `${p.color}14` }} />
+                ))}
+                {/* Night-driving window (from Trip settings) */}
+                <div className="absolute bottom-0 h-0.5 bg-sky-400/50" style={{ left: 0, width: `${(nightEnd / 24) * 100}%` }} />
+                <div className="absolute bottom-0 right-0 h-0.5 bg-sky-400/50" style={{ width: `${((24 - nightStart) / 24) * 100}%` }} />
                 {[3, 6, 9, 12, 15, 18, 21].map((h) => (
                   <div key={h} className="absolute inset-y-0 w-px bg-border/60" style={{ left: `${(h / 24) * 100}%` }} />
                 ))}
@@ -179,6 +194,7 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
                 {now >= start && now < end && <div className="absolute inset-y-0 w-0.5 bg-destructive shadow-[0_0_6px] shadow-destructive" style={{ left: `${pct(now)}%` }} title="Now" />}
               </div>
             </div>
+            <PartSummary blocks={mine} start={start} />
             {items.length > 0 && (
               <ol className="mt-2 space-y-0.5 md:pl-[7.75rem]">
                 {items.map((a, i) => (
@@ -206,9 +222,46 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
         <Legend className="h-1.5 w-5 rounded-sm bg-primary" label="driving" />
         <Legend className="h-3 w-5 rounded-sm border border-primary bg-background/70" label="visit / stop" />
         <Legend className="h-3 w-5 rounded-sm border border-indigo-400/40 bg-indigo-400/15" label="night / hotel" />
-        <Legend className="h-3 w-5 rounded-sm bg-sky-400/10" label={`night-driving hours (${bundle.timing.nightStart}–${bundle.timing.nightEnd})`} />
+        <Legend className="h-0.5 w-5 bg-sky-400/50" label={`night-driving hours (${bundle.timing.nightStart}–${bundle.timing.nightEnd})`} />
+        {(["morning", "afternoon", "evening", "night"] as DayPart[]).map((p) => (
+          <span key={p} className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-5 rounded-sm" style={{ background: `${DAYPART_INFO[p].color}33` }} /> {DAYPART_INFO[p].label} {DAYPART_INFO[p].hours}
+          </span>
+        ))}
         <span>Times in IST</span>
       </div>
+    </div>
+  );
+}
+
+/** One line per day: what each part of the day is spent on (driving / at a stop / sleeping). */
+function PartSummary({ blocks, start }: { blocks: Block[]; start: number }) {
+  const HOUR = 3_600_000;
+  const parts = (["morning", "afternoon", "evening", "night"] as DayPart[]).map((part) => {
+    const ranges = DAYPARTS.filter((p) => p.part === part).map((p) => [start + p.from * HOUR, start + p.to * HOUR] as const);
+    const total = { drive: 0, visit: 0, night: 0 };
+    for (const b of blocks) {
+      const k = b.kind === "drive" ? "drive" : b.kind === "night" ? "night" : "visit";
+      for (const [a, z] of ranges) total[k] += Math.max(0, Math.min(b.to, z) - Math.max(b.from, a));
+    }
+    return { part, ...total };
+  });
+  if (!parts.some((p) => p.drive || p.visit || p.night)) return null;
+  const h = (ms: number) => formatDuration(Math.round(ms / 60_000) * 60);
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-4 md:ml-[7.75rem]">
+      {parts.map((p) => {
+        const info = DAYPART_INFO[p.part];
+        const bits = [p.drive && `🚗 ${h(p.drive)}`, p.visit && `📍 ${h(p.visit)}`, p.night && `🛏 ${h(p.night)}`].filter(Boolean);
+        return (
+          <div key={p.part} className="rounded-sm border-l-2 px-1.5 py-0.5 text-[10px]" style={{ borderColor: info.color, background: `${info.color}0d` }}>
+            <div className="font-mono uppercase tracking-wider" style={{ color: info.color }}>
+              {info.emoji} {info.label}
+            </div>
+            <div className="font-mono text-muted-foreground">{bits.length ? bits.join(" · ") : "free"}</div>
+          </div>
+        );
+      })}
     </div>
   );
 }

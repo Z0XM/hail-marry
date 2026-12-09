@@ -11,6 +11,7 @@ import { AiDock } from "@/components/ai/ai-dock";
 import { AiPlaceMarkers, NearbyMarkers, RefuelMarkers, TrafficLayer } from "@/components/tools/tool-layers";
 import { ToolsPanel } from "@/components/tools/tools-panel";
 import { Briefing } from "@/components/tools/briefing";
+import { DaypartControl } from "@/components/map/daypart-legend";
 import { GhostCar, ScrubBar } from "@/components/tools/scrubber";
 import { SosCard } from "@/components/tools/sos-card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,7 +49,7 @@ import { api } from "@/lib/fetcher";
 import type { CostReport } from "@/lib/trip/costs";
 import { planRefuels, type RefuelPoint } from "@/lib/trip/fuel";
 import type { Schedule } from "@/lib/trip/schedule";
-import type { TripBundle } from "@/lib/trip/types";
+import type { TripBundle, TripPlan } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsConfig }) {
@@ -205,9 +206,16 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
         </div>
       )}
 
+      {/* Route colouring by time of day */}
+      {bundle?.trip && ui.mode === "map" && (
+        <div className="pointer-events-none absolute right-3 top-[8.5rem] z-[9] flex justify-end">
+          <DaypartControl />
+        </div>
+      )}
+
       {/* Side panel (desktop) */}
       <aside className="hud absolute bottom-20 left-3 top-[4.25rem] z-10 hidden w-80 flex-col overflow-hidden md:flex">
-        {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} />}
+        {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} plan={plan} />}
       </aside>
 
       {/* Side panel (mobile) */}
@@ -232,7 +240,7 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
               <ViewToggle bundle={bundle} className="flex-wrap" />
             </div>
           )}
-          {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} />}
+          {bundle && <Panel bundle={bundle} view={view} user={user} schedule={schedule} costs={costs} refuels={refuels} plan={plan} />}
         </SheetContent>
       </Sheet>
 
@@ -295,6 +303,7 @@ function Panel({
   schedule,
   costs,
   refuels,
+  plan,
 }: {
   bundle: TripBundle;
   view: ViewData;
@@ -302,6 +311,7 @@ function Panel({
   schedule: Schedule;
   costs: CostReport | null;
   refuels: RefuelPoint[];
+  plan: TripPlan | null | undefined;
 }) {
   const panel = useUI((s) => s.panel);
   const setPanel = useUI((s) => s.setPanel);
@@ -338,7 +348,7 @@ function Panel({
         ))}
       </div>
       {current === "live" && <LivePanel user={user} />}
-      {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} />}
+      {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} schedule={schedule} plan={plan} />}
       {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
       {current === "tools" && <ToolsPanel bundle={bundle} view={view} schedule={schedule} user={user} refuels={refuels} />}
       {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}

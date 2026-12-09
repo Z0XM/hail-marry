@@ -31,6 +31,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
   const live = useUI((s) => s.live);
   const progress = live ? computeProgress(schedule, live.members, live.now) : null;
   const toggleLayer = useUI((s) => s.toggleLayer);
+  const byPart = useUI((s) => s.layers.daypart);
   const weather = useWeather(bundle, schedule);
   const byId = new Map(bundle.stops.map((s) => [s.id, s]));
   const pick = (stopId: number) => {
@@ -59,6 +60,9 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
     <div className="flex-1 overflow-y-auto p-2">
       <label className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
         <input type="checkbox" checked={byDay} onChange={() => toggleLayer("days")} className="accent-[#FF6A00]" /> Colour the route by day
+      </label>
+      <label className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+        <input type="checkbox" checked={byPart} onChange={() => toggleLayer("daypart")} className="accent-[#FF6A00]" /> Colour the route by time of day
       </label>
       {conflicts.length > 0 && <Conflicts items={conflicts} onPick={pick} />}
       {view.journeys.map((j) => {

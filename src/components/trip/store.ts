@@ -44,7 +44,7 @@ type UI = {
   select: (s: Selection) => void;
   panel: Panel;
   setPanel: (p: Panel) => void;
-  layers: { notes: boolean; detours: boolean; days: boolean; traffic: boolean; fuel: boolean };
+  layers: { notes: boolean; detours: boolean; days: boolean; daypart: boolean; traffic: boolean; fuel: boolean };
   /** Results of the last nearby / along-route search, shown as map markers. */
   nearby: NearbySearch | null;
   setNearby: (n: NearbySearch | null) => void;
@@ -109,7 +109,7 @@ export const useUI = create<UI>((set) => ({
   select: (selection) => set({ selection }),
   panel: "stops",
   setPanel: (panel) => set({ panel }),
-  layers: { notes: true, detours: true, days: false, traffic: false, fuel: true },
+  layers: { notes: true, detours: true, days: false, daypart: false, traffic: false, fuel: true },
   nearby: null,
   setNearby: (nearby) => set({ nearby }),
   driveMode: false,

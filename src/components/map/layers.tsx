@@ -7,7 +7,8 @@ import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
 import type { NoteDTO, StopDTO, TripBundle } from "@/lib/trip/types";
 import { decodePolyline, haversineMeters } from "@/lib/geo/polyline";
-import type { Schedule } from "@/lib/trip/schedule";
+import { DAYPART_INFO, splitLegByDaypart } from "@/lib/trip/daypart";
+import type { LegTime, Schedule } from "@/lib/trip/schedule";
 import { cn } from "@/lib/utils";
 
 export const DAY_COLORS = ["#FF6A00", "#22D3EE", "#A3E635", "#F472B6", "#FACC15", "#818CF8", "#34D399", "#FB7185"];
@@ -30,9 +31,10 @@ function fractionAlong(encoded: string, p: { lat: number; lng: number }) {
 export function RouteLayer({ view, schedule }: { view: ViewData; schedule: Schedule }) {
   const showDetours = useUI((s) => s.layers.detours);
   const byDay = useUI((s) => s.layers.days);
+  const byPart = useUI((s) => s.layers.daypart);
   const select = useUI((s) => s.select);
-  const legDay = new Map<string, number>();
-  for (const js of schedule.journeys) for (const l of js.legs) legDay.set(`${l.fromId}-${l.toId}`, l.day);
+  const legTime = new Map<string, LegTime>();
+  for (const js of schedule.journeys) for (const l of js.legs) legTime.set(`${l.fromId}-${l.toId}`, l);
   return (
     <>
       {view.journeys.map(({ id, color, plan }) => {
@@ -42,8 +44,11 @@ export function RouteLayer({ view, schedule }: { view: ViewData; schedule: Sched
           <Fragment key={id}>
             {plan.segments.flatMap((seg) =>
               seg.legs.map((leg, i) => {
-                const day = legDay.get(`${leg.fromId}-${leg.toId}`);
+                const lt = legTime.get(`${leg.fromId}-${leg.toId}`);
+                const day = lt?.day;
                 const c = byDay && day ? DAY_COLORS[(day - 1) % DAY_COLORS.length] : color;
+                // Time of day: cut the drive where morning/afternoon/evening/night change.
+                const parts = byPart && lt ? splitLegByDaypart(leg.polyline, lt.departAt, lt.arriveAt) : null;
                 const onClick = (e: google.maps.MapMouseEvent) => {
                   const ll = e.latLng?.toJSON();
                   if (!ll) return;
@@ -54,11 +59,24 @@ export function RouteLayer({ view, schedule }: { view: ViewData; schedule: Sched
                   <Fragment key={`${seg.index}-${i}-${leg.polyline.length}`}>
                     {/* Wide, faint halo doubles as an easy click target. */}
                     <Polyline encodedPath={leg.polyline} strokeColor={c} strokeOpacity={0.16} strokeWeight={14} zIndex={5} geodesic={geodesic} clickable onClick={onClick} />
+                    {parts?.map((p, k) => (
+                      <Polyline
+                        key={`p${k}-${p.from}`}
+                        path={p.path}
+                        strokeColor={DAYPART_INFO[p.part].color}
+                        strokeOpacity={0.95}
+                        strokeWeight={5}
+                        zIndex={11}
+                        geodesic={geodesic}
+                        clickable
+                        onClick={onClick}
+                      />
+                    ))}
                     {/* Alternate brightness per leg so consecutive legs are distinguishable. */}
                     <Polyline
                       encodedPath={leg.polyline}
                       strokeColor={c}
-                      strokeOpacity={seg.index % 2 ? 0.7 : 0.95}
+                      strokeOpacity={parts?.length ? 0 : seg.index % 2 ? 0.7 : 0.95}
                       strokeWeight={4}
                       zIndex={10}
                       geodesic={geodesic}

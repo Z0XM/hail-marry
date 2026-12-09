@@ -228,6 +228,8 @@ export function useTripActions() {
       ),
     deleteStop: (stop: StopDTO) =>
       edit(() => api(`/api/trip/stops/${stop.id}`, { method: "DELETE" }), () => `Removed ${stop.name}`),
+    setDeparture: (journeyId: number, departureAt: number, label: string) =>
+      edit(() => api("/api/trip/departure", { method: "PATCH", json: { journeyId, departureAt: new Date(departureAt).toISOString() } }), () => label),
     setOrder: (segment: number, orderedIds: number[] | null, currentIds: number[]) =>
       edit(
         () => api("/api/trip/stops/order", { method: "POST", json: { segment, orderedIds, currentIds } }),
