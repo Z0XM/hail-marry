@@ -8,7 +8,7 @@ import type { ViewData } from "@/components/trip/use-trip";
 import type { NoteDTO, StopDTO, TripBundle } from "@/lib/trip/types";
 import { decodePolyline, haversineMeters } from "@/lib/geo/polyline";
 import { DAYPART_INFO, splitLegByDaypart } from "@/lib/trip/daypart";
-import type { LegTime, Schedule } from "@/lib/trip/schedule";
+import { fmtTime, type LegTime, type Schedule } from "@/lib/trip/schedule";
 import { cn } from "@/lib/utils";
 
 export const DAY_COLORS = ["#FF6A00", "#22D3EE", "#A3E635", "#F472B6", "#FACC15", "#818CF8", "#34D399", "#FB7185"];
@@ -59,6 +59,18 @@ export function RouteLayer({ view, schedule }: { view: ViewData; schedule: Sched
                   <Fragment key={`${seg.index}-${i}-${leg.polyline.length}`}>
                     {/* Wide, faint halo doubles as an easy click target. */}
                     <Polyline encodedPath={leg.polyline} strokeColor={c} strokeOpacity={0.16} strokeWeight={14} zIndex={5} geodesic={geodesic} clickable onClick={onClick} />
+                    {parts?.slice(1).map((p) => (
+                      // Where the drive crosses into a new part of the day: "🌙 20:00".
+                      <AdvancedMarker key={`pm${p.from}`} position={p.path[0]} zIndex={12} onClick={() => select({ kind: "road", ...p.path[0], journeyId: id, fromId: leg.fromId, toId: leg.toId, fraction: fractionAlong(leg.polyline, p.path[0]) })}>
+                        <div
+                          className="flex items-center gap-1 rounded-full border bg-background/90 px-1.5 py-0.5 font-mono text-[10px] leading-none shadow"
+                          style={{ borderColor: DAYPART_INFO[p.part].color, color: DAYPART_INFO[p.part].color }}
+                          title={`${DAYPART_INFO[p.part].label} from ${fmtTime(p.from)}`}
+                        >
+                          {DAYPART_INFO[p.part].emoji} {fmtTime(p.from)}
+                        </div>
+                      </AdvancedMarker>
+                    ))}
                     {parts?.map((p, k) => (
                       <Polyline
                         key={`p${k}-${p.from}`}

@@ -206,9 +206,9 @@ export function buildSchedule(input: {
       if (i === 0) {
         hold = "start";
         depart = t;
-        // A hotel at the start city holds you until check-out.
-        if (hotel?.endsAt && Date.parse(hotel.endsAt) > depart) [depart, hold] = [Date.parse(hotel.endsAt), "hotel"];
+        // A chosen leave time wins; otherwise a hotel at the start city holds you until check-out.
         if (stop.fixedDepartAt && Date.parse(stop.fixedDepartAt) > depart) [depart, hold] = [Date.parse(stop.fixedDepartAt), "fixed"];
+        else if (!stop.fixedDepartAt && hotel?.endsAt && Date.parse(hotel.endsAt) > depart) [depart, hold] = [Date.parse(hotel.endsAt), "hotel"];
       } else if (last) {
         hold = "end";
       } else {

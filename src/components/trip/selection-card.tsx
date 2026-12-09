@@ -3,6 +3,7 @@
 import { useWeather } from "@/components/tools/use-weather";
 import { WeatherBlock } from "@/components/tools/weather-chip";
 import { PlaceNotesCard } from "@/components/ai/place-notes-card";
+import { LeaveShifter } from "./leave-shift";
 import { StopDetails } from "./stop-details";
 import { directionsUrls } from "@/lib/geo/gmaps";
 import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
@@ -276,6 +277,16 @@ function StopView({
             sub={time.hold === "overnight" || time.hold === "hotel" ? "overnight" : time.waitMin ? `incl. ${time.waitMin}m wait` : undefined}
           />
         </div>
+      )}
+      {time?.departAt != null && crew && schedule.ready && (
+        <details className="group rounded-md border border-border/60 px-2 py-1.5">
+          <summary className="cursor-pointer list-none text-xs text-muted-foreground hover:text-foreground">
+            <span className="text-primary">⏱</span> Leave earlier or later… <span className="font-mono">(see what changes)</span>
+          </summary>
+          <div className="pt-1.5">
+            <LeaveShifter stopId={stop.id} bundle={bundle} plan={plan} schedule={schedule} />
+          </div>
+        </details>
       )}
       {time && <WeatherBlock w={weather[`s${stop.id}`]} label={`forecast ${fmtTime(time.arriveAt ?? time.departAt ?? 0)}`} />}
       <StopDetails stop={stop} bundle={bundle} user={user} />
