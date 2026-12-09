@@ -12,15 +12,30 @@ const PAD = 1.5; // degrees of slack around the trip region so panning never fee
 export function TripMap({
   config,
   region,
+  include,
   onClick,
   children,
 }: {
   config: MapsConfig;
   region: RegionDTO | undefined;
+  /** Points that must stay reachable even outside the trip region (e.g. someone sharing from another city). */
+  include?: { lat: number; lng: number }[];
   onClick?: (e: MapMouseEvent) => void;
   children?: React.ReactNode;
 }) {
-  const b = region?.bounds;
+  const r = region?.bounds;
+  // Grow the region to cover the extra points; rounded so small moves don't change the key.
+  const b = r
+    ? (include ?? []).reduce(
+        (a, p) => ({
+          south: Math.min(a.south, Math.floor(p.lat)),
+          north: Math.max(a.north, Math.ceil(p.lat)),
+          west: Math.min(a.west, Math.floor(p.lng)),
+          east: Math.max(a.east, Math.ceil(p.lng)),
+        }),
+        { south: r.south, north: r.north, west: r.west, east: r.east },
+      )
+    : undefined;
   const key = b ? `${b.south},${b.west},${b.north},${b.east}` : "";
   // Stable objects so the map doesn't re-apply options on every render.
   const restriction = useMemo(
@@ -32,7 +47,7 @@ export function TripMap({
     [key],
   );
   const center = useMemo(
-    () => (b ? { lat: (b.south + b.north) / 2, lng: (b.west + b.east) / 2 } : { lat: 23.5, lng: 75.5 }),
+    () => (r ? { lat: (r.south + r.north) / 2, lng: (r.west + r.east) / 2 } : { lat: 23.5, lng: 75.5 }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key],
   );

@@ -125,7 +125,12 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
 
   return (
     <div className="relative h-full w-full">
-      <TripMap config={maps} region={bundle?.region} onClick={onMapClick}>
+      <TripMap
+        config={maps}
+        region={bundle?.region}
+        include={(ui.live?.members ?? []).flatMap((m) => (m.lat != null && m.lng != null ? [{ lat: m.lat, lng: m.lng }] : []))}
+        onClick={onMapClick}
+      >
         {bundle && (
           <>
             <RouteLayer view={view} schedule={schedule} />

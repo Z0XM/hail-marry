@@ -7,6 +7,8 @@ import type { LiveMember } from "./types";
 
 const FRESH_MS = 15 * 60_000;
 const OFF_ROUTE_M = 5_000;
+/** Further than this from every planned road = not on the trip at all (e.g. still at home in another city). */
+export const FAR_FROM_ROUTE_M = 30_000;
 
 const decoded = new Map<string, { pts: { lat: number; lng: number }[]; cum: number[] }>();
 function geometry(encoded: string) {
@@ -57,6 +59,8 @@ export function computeProgress(schedule: Schedule, members: LiveMember[], now: 
 
   const best = nearestLeg(legs, p, now);
   if (!best) return null;
+  // Nowhere near the route: no progress to show (see routeDistance for "how far away").
+  if (nearestLeg(legs, p)!.d > FAR_FROM_ROUTE_M) return null;
 
   // Sitting at the end of a leg = at the next stop: count as the start of the following leg.
   let { leg, fraction } = best;
@@ -126,4 +130,14 @@ export function nearestLeg(legs: LegTime[], p: { lat: number; lng: number }, now
     if (!best || score < best.score) best = { leg, d: bd, fraction, score };
   }
   return best;
+}
+
+/** How far the lead member is from the nearest planned road, when someone is sharing. */
+export function routeDistance(schedule: Schedule, members: LiveMember[], now: number, journeyIds?: Set<number>) {
+  if (!schedule.ready) return null;
+  const lead = leadMember(members, now);
+  if (!lead) return null;
+  const legs = schedule.journeys.filter((j) => !journeyIds || journeyIds.has(j.journeyId)).flatMap((j) => j.legs);
+  const best = nearestLeg(legs, { lat: lead.lat!, lng: lead.lng! });
+  return best ? { lead, meters: best.d, far: best.d > FAR_FROM_ROUTE_M } : null;
 }

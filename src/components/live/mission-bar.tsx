@@ -5,7 +5,7 @@ import { useNow } from "@/components/trip/itinerary-view";
 import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
 import { formatKm } from "@/lib/format";
-import { computeProgress } from "@/lib/live/progress";
+import { computeProgress, routeDistance } from "@/lib/live/progress";
 import type { LiveMember } from "@/lib/live/types";
 import { fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
 import type { TripBundle } from "@/lib/trip/types";
@@ -14,7 +14,7 @@ import { initials } from "./live-layers";
 
 export const STATUS_LABEL: Record<LiveMember["status"], string> = {
   driving: "Driving",
-  stopped: "Stopped",
+  stopped: "Not moving",
   at_stop: "At a stop",
   offline: "Offline",
   paused: "Sharing paused",
@@ -52,10 +52,18 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
   const flyTo = useUI((s) => s.flyTo);
   const now = useNow(30_000);
   const members = live?.members ?? [];
-  const progress = computeProgress(schedule, members, now, view.visibleIds);
   const shown = schedule.journeys.filter((j) => view.visibleIds.has(j.journeyId));
   const start = shown[0]?.startAt;
   const end = shown.at(-1)?.endAt;
+  // Progress only counts around the trip itself: from 3 h before leaving until 6 h after arriving.
+  const inWindow = start != null && end != null && now > start - 3 * 3600_000 && now < end + 6 * 3600_000;
+  const progress = inWindow ? computeProgress(schedule, members, now, view.visibleIds) : null;
+  const away = !progress ? routeDistance(schedule, members, now, view.visibleIds) : null;
+  const awayNote = away?.far ? (
+    <span className="truncate text-muted-foreground">
+      · {away.lead.name.split(" ")[0]} is {formatKm(away.meters)} from the route
+    </span>
+  ) : null;
   const name = (id: number) => bundle.stops.find((s) => s.id === id)?.name ?? "?";
 
   let body: React.ReactNode = null;
@@ -101,6 +109,7 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
         <span className="truncate text-muted-foreground">
           leaves {name(shown[0].stops[0].stopId)} · {fmtDateTime(start)}
         </span>
+        {awayNote}
       </div>
     );
   } else if (end && now > end) {
@@ -108,7 +117,8 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
   } else if (start && end) {
     body = (
       <div className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[11px] text-muted-foreground">
-        <Radio className="size-3.5 shrink-0" /> On the road — waiting for someone to share their location
+        <Radio className="size-3.5 shrink-0" />
+        {away?.far ? `Not on the route yet — ${away.lead.name.split(" ")[0]} is ${formatKm(away.meters)} away` : "On the road — waiting for someone to share their location"}
       </div>
     );
   }

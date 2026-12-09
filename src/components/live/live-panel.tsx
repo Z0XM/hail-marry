@@ -34,6 +34,21 @@ export function LivePanel({ user }: { user: PublicUser | null }) {
           </Button>
         </div>
       )}
+      {user && (sharer.state === "on" || sharer.state === "starting") && (
+        <div className="mb-2 flex items-center gap-2 rounded-md border border-success/40 bg-success/5 p-2 text-xs">
+          <span className="relative flex size-2.5 shrink-0">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+            <span className="relative inline-flex size-2.5 rounded-full bg-success" />
+          </span>
+          <span className="flex-1">
+            {sharer.state === "starting" ? "Starting location sharing…" : "You’re sharing your live location from this device."}
+            {sharer.lastSentAt ? <span className="text-muted-foreground"> Last sent {timeAgo(new Date(sharer.lastSentAt))}.</span> : null}
+          </span>
+        </div>
+      )}
+      {user && sharer.state === "paused" && (
+        <p className="mb-2 rounded-md border border-border p-2 text-xs text-muted-foreground">Sharing is paused — others see you as paused. Resume from your name menu.</p>
+      )}
       {user && sharer.state === "denied" && (
         <p className="mb-2 rounded-md border border-warning/40 p-2 text-xs text-warning">Location is blocked for this site — allow it in your browser&apos;s site settings.</p>
       )}
@@ -62,14 +77,15 @@ export function LivePanel({ user }: { user: PublicUser | null }) {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{m.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">
+                  {(m.status === "driving" || m.status === "stopped" || m.status === "at_stop") && <span className="text-success">● Live · </span>}
                   {m.status === "at_stop" && m.placeName ? `At ${m.placeName}` : STATUS_LABEL[m.status]}
-                  {m.at ? ` · ${timeAgo(new Date(m.at))}` : ""}
+                  {m.at ? ` · updated ${timeAgo(new Date(m.at))}` : ""}
                 </span>
               </span>
               <span className="shrink-0 text-right font-mono text-[11px] text-muted-foreground">
                 {m.status === "driving" && m.speed != null && <span className="block text-foreground">{Math.round(m.speed * 3.6)} km/h</span>}
                 {m.battery != null && (
-                  <span className={cn("inline-flex items-center gap-0.5", m.battery < 0.2 && !m.charging && "text-warning")}>
+                  <span className={cn("inline-flex items-center gap-0.5", m.battery < 0.2 && !m.charging && "text-warning")} title="Phone battery">
                     {m.charging ? <BatteryCharging className="size-3" /> : m.battery < 0.2 ? <BatteryLow className="size-3" /> : <BatteryMedium className="size-3" />}
                     {Math.round(m.battery * 100)}%
                   </span>
