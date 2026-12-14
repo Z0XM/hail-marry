@@ -1,6 +1,6 @@
 "use client";
 
-import { Gauge, Navigation, Radio, Timer } from "lucide-react";
+import { ChevronUp, Gauge, Navigation, Radio, Timer } from "lucide-react";
 import { useNow } from "@/components/trip/itinerary-view";
 import { useUI } from "@/components/trip/store";
 import type { ViewData } from "@/components/trip/use-trip";
@@ -50,6 +50,8 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
   const live = useUI((s) => s.live);
   const select = useUI((s) => s.select);
   const flyTo = useUI((s) => s.flyTo);
+  const hidden = useUI((s) => s.missionHidden);
+  const setHidden = useUI((s) => s.setMissionHidden);
   const now = useNow(30_000);
   const members = live?.members ?? [];
   const shown = schedule.journeys.filter((j) => view.visibleIds.has(j.journeyId));
@@ -125,8 +127,23 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
 
   const visible = members.filter((m) => m.status !== "never" || members.length <= 8);
   if (!body && !visible.some((m) => m.lat != null)) return null;
+  if (hidden) {
+    const sharing = members.some((m) => m.status === "driving" || m.status === "stopped" || m.status === "at_stop");
+    const Icon = progress ? Gauge : start && now < start ? Timer : Radio;
+    return (
+      <button
+        onClick={() => setHidden(false)}
+        className="hud pointer-events-auto relative flex size-8 items-center justify-center text-primary hover:text-foreground"
+        title="Show trip status"
+        aria-label="Show trip status"
+      >
+        <Icon className="size-4" />
+        {sharing && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-success" />}
+      </button>
+    );
+  }
   return (
-    <div className="hud pointer-events-auto flex min-h-11 w-full max-w-2xl items-center gap-3 px-3 py-1.5">
+    <div className={cn("hud pointer-events-auto flex max-w-2xl items-center gap-3 py-1 pl-3 pr-1", progress ? "min-h-11 w-full" : "min-h-9 w-auto")}>
       {body}
       {visible.length > 0 && (
         <div className="flex shrink-0 -space-x-1.5">
@@ -147,6 +164,14 @@ export function MissionBar({ bundle, view, schedule }: { bundle: TripBundle; vie
           ))}
         </div>
       )}
+      <button
+        onClick={() => setHidden(true)}
+        className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+        title="Hide trip status (Ctrl+K to bring it back too)"
+        aria-label="Hide trip status"
+      >
+        <ChevronUp className="size-4" />
+      </button>
     </div>
   );
 }

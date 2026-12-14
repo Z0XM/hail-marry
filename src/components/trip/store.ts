@@ -55,6 +55,9 @@ type UI = {
   aiPlaces: { title: string; places: AiPlace[] } | null;
   setAiPlaces: (p: { title: string; places: AiPlace[] } | null) => void;
   aiOpen: boolean;
+  /** Mission bar (countdown / progress / who's sharing) collapsed to a small chip. */
+  missionHidden: boolean;
+  setMissionHidden: (h: boolean) => void;
   setAiOpen: (o: boolean) => void;
   /** Time scrubber: the moment shown by the ghost car, or null when off. */
   scrub: number | null;
@@ -120,6 +123,8 @@ export const useUI = create<UI>()(
       aiPlaces: null,
       setAiPlaces: (aiPlaces) => set({ aiPlaces }),
       aiOpen: false,
+      missionHidden: false,
+      setMissionHidden: (missionHidden) => set({ missionHidden }),
       setAiOpen: (aiOpen) => set({ aiOpen }),
       scrub: null,
       setScrub: (scrub) => set({ scrub }),
@@ -146,7 +151,7 @@ export const useUI = create<UI>()(
       name: "hm-ui",
       version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ mode: s.mode, view: s.view, panel: s.panel, layers: s.layers }),
+      partialize: (s) => ({ mode: s.mode, view: s.view, panel: s.panel, layers: s.layers, missionHidden: s.missionHidden }),
       merge: (saved, current) => {
         const p = (saved ?? {}) as Partial<UI>;
         return { ...current, ...p, layers: { ...current.layers, ...(p.layers ?? {}) } };

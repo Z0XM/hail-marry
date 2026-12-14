@@ -74,6 +74,11 @@ export function CommandPalette({ bundle, user, focusSearch }: { bundle: TripBund
               </CommandItem>
             </>
           )}
+          {bundle?.trip && (
+            <CommandItem onSelect={run(() => ui.setMissionHidden(!ui.missionHidden))}>
+              <Eye /> {ui.missionHidden ? "Show" : "Hide"} the trip status bar
+            </CommandItem>
+          )}
           <CommandItem onSelect={run(() => ui.toggleLayer("notes"))}>
             <Layers /> {ui.layers.notes ? "Hide" : "Show"} notes on map
           </CommandItem>
