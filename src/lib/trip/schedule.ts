@@ -1,8 +1,8 @@
-// Timing engine: turns routed journeys + stays + bookings into clock times.
+// Timing engine: turns routed journeys + stays into clock times.
 // Pure functions, shared by the browser (instant updates) and the server (traffic-aware pass).
 // All wall-clock rules use IST (UTC+05:30) — the whole trip is in India.
 
-import type { BookingDTO, Detour, JourneyDTO, JourneyPlan, StopDTO, TimingSettings, TravellerDTO, TripDTO, TripPlan } from "./types";
+import type { Detour, JourneyDTO, JourneyPlan, StopDTO, TimingSettings, TravellerDTO, TripDTO, TripPlan } from "./types";
 
 const IST = 330 * 60_000;
 const DAY = 86_400_000;
@@ -37,8 +37,7 @@ export type StopTime = {
   /** null for a journey's end. */
   departAt: number | null;
   /** Why the departure time is what it is. */
-  hold: "dwell" | "overnight" | "hotel" | "slot" | "fixed" | "start" | "end";
-  waitMin: number;
+  hold: "dwell" | "overnight" | "fixed" | "start" | "end";
   day: number;
 };
 
@@ -64,7 +63,6 @@ export type Conflict = {
   level: "error" | "warn" | "info";
   message: string;
   stopId?: number;
-  bookingId?: number;
   journeyId?: number;
   day?: number;
 };
@@ -124,17 +122,14 @@ export function buildSchedule(input: {
   trip: TripDTO | null;
   journeys: JourneyDTO[];
   stops: StopDTO[];
-  bookings: BookingDTO[];
   travellers: TravellerDTO[];
   timing: TimingSettings;
   plan: TripPlan | null | undefined;
 }): Schedule {
-  const { trip, journeys, stops, bookings, travellers, timing, plan } = input;
+  const { trip, journeys, stops, travellers, timing, plan } = input;
   const out: Schedule = { ready: false, startDay: 0, journeys: [], days: [], conflicts: [], stopTimes: new Map() };
   if (!trip || !plan) return { ...out, reason: "Loading route…" };
   const byId = new Map(stops.map((s) => [s.id, s]));
-  const bookingsAt = new Map<number, BookingDTO[]>();
-  for (const b of bookings) if (b.stopId) bookingsAt.set(b.stopId, [...(bookingsAt.get(b.stopId) ?? []), b]);
   const sleep = timing.minSleepHours * 3600_000;
 
   let prevEnd: number | null = null;
@@ -171,65 +166,25 @@ export function buildSchedule(input: {
       if (i > 0 && !leg) out.conflicts.push({ level: "warn", message: `No route into ${stop.name}; times after it are rough.`, stopId: stop.id });
       const arrive = i === 0 ? null : t + (leg?.durationSec ?? 0) * 1000;
       const last = i === seq.length - 1;
-      const here = bookingsAt.get(stop.id) ?? [];
-      const hotel = here.find((b) => b.type === "hotel" && b.startsAt);
-      const slot = here
-        .filter((b) => b.type !== "hotel" && b.startsAt)
-        .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!))[0];
-
       let depart: number | null = null;
       let hold: StopTime["hold"] = "dwell";
-      let wait = 0;
-
-      if (arrive != null && hotel) {
-        const cin = Date.parse(hotel.startsAt!);
-        const cout = hotel.endsAt ? Date.parse(hotel.endsAt) : null;
-        if (cout != null && arrive > cout) {
-          out.conflicts.push({ level: "error", message: `${stop.name}: you arrive ${fmtDateTime(arrive)}, after check-out ${fmtDateTime(cout)}.`, stopId: stop.id, bookingId: hotel.id });
-        } else if (arrive > cin + 20 * 3600_000) {
-          out.conflicts.push({ level: "error", message: `${stop.name}: booking starts ${fmtDate(cin)}, but you only arrive ${fmtDateTime(arrive)}.`, stopId: stop.id, bookingId: hotel.id });
-        } else if (istDay(arrive) !== istDay(cin) && arrive < cin - 6 * 3600_000) {
-          out.conflicts.push({ level: "error", message: `${stop.name}: booking starts ${fmtDate(cin)}, but you arrive ${fmtDate(arrive)}.`, stopId: stop.id, bookingId: hotel.id });
-        } else if (istDay(arrive) !== istDay(cin) && arrive > cin) {
-          out.conflicts.push({ level: "warn", message: `${stop.name}: check-in is ${fmtDateTime(cin)}, you arrive ${fmtDateTime(arrive)} (late arrival — tell the hotel).`, stopId: stop.id, bookingId: hotel.id });
-        } else if (arrive < cin - 60 * MIN) {
-          out.conflicts.push({ level: "info", message: `${stop.name}: check-in from ${fmtTime(cin)}, you arrive ${fmtTime(arrive)}.`, stopId: stop.id, bookingId: hotel.id });
-        }
-      }
-      if (arrive != null && slot) {
-        const s = Date.parse(slot.startsAt!);
-        if (arrive > s + SLACK) {
-          out.conflicts.push({ level: "error", message: `${slot.title}: slot ${fmtDateTime(s)}, but you arrive ${fmtDateTime(arrive)}.`, stopId: stop.id, bookingId: slot.id });
-        }
-      }
 
       if (i === 0) {
         hold = "start";
         depart = t;
-        // A chosen leave time wins; otherwise a hotel at the start city holds you until check-out.
+        // A chosen leave time wins.
         if (stop.fixedDepartAt && Date.parse(stop.fixedDepartAt) > depart) [depart, hold] = [Date.parse(stop.fixedDepartAt), "fixed"];
-        else if (!stop.fixedDepartAt && hotel?.endsAt && Date.parse(hotel.endsAt) > depart) [depart, hold] = [Date.parse(hotel.endsAt), "hotel"];
       } else if (last) {
         hold = "end";
       } else {
         const a = arrive!;
-        let begin = a;
-        // A slot during a hotel stay doesn't hold you; on a day stop you wait for it.
-        if (slot && !hotel) {
-          const s = Date.parse(slot.startsAt!);
-          if (s > a) [begin, wait] = [s, Math.round((s - a) / MIN)];
-        }
-        let free = slot?.endsAt && !hotel ? Math.max(Date.parse(slot.endsAt), begin) : begin + stop.dwellMin * MIN;
-        if (slot && !hotel) hold = "slot";
+        let free = a + stop.dwellMin * MIN;
         if (stop.fixedDepartAt) {
           const f = Date.parse(stop.fixedDepartAt);
           if (free > f + SLACK) out.conflicts.push({ level: "warn", message: `${stop.name}: fixed departure ${fmtTime(f)} leaves only ${Math.max(0, Math.round((f - a) / MIN))} min here.`, stopId: stop.id });
           if (f < a) out.conflicts.push({ level: "error", message: `${stop.name}: fixed departure ${fmtDateTime(f)} is before you arrive (${fmtDateTime(a)}).`, stopId: stop.id });
           [free, hold] = [Math.max(a, f), "fixed"];
-        } else if (hotel) {
-          const cout = hotel.endsAt ? Date.parse(hotel.endsAt) : nextAt(free + sleep, timing.dayStart);
-          [free, hold] = [Math.max(free, cout), "hotel"];
-        } else if (stop.overnight || stop.kind === "hotel") {
+        } else if (stop.overnight) {
           [free, hold] = [nextAt(Math.max(free, a + sleep), timing.dayStart), "overnight"];
         }
         depart = free;
@@ -241,7 +196,6 @@ export function buildSchedule(input: {
         arriveAt: arrive,
         departAt: depart,
         hold,
-        waitMin: wait,
         day: istDay(arrive ?? depart ?? t),
       };
       js.stops.push(st);
@@ -320,14 +274,6 @@ export function buildSchedule(input: {
     out.conflicts.push({ level: "info", message: `${nightLegs.length} leg${nightLegs.length > 1 ? "s" : ""} driven at night (${timing.nightStart}–${timing.nightEnd}).` });
   }
 
-  // Bookings that don't line up with the plan.
-  const routed = new Set(out.stopTimes.keys());
-  for (const b of bookings) {
-    if (b.stopId && !routed.has(b.stopId)) {
-      const s = byId.get(b.stopId);
-      out.conflicts.push({ level: "warn", message: `${b.title}: booked at ${s?.name ?? "a removed stop"}, which is not on the route.`, bookingId: b.id, stopId: b.stopId });
-    }
-  }
   const order = { error: 0, warn: 1, info: 2 };
   out.conflicts.sort((a, b) => order[a.level] - order[b.level]);
   return { ...out, ready: true };
@@ -339,7 +285,7 @@ export const etaAlong = (leg: LegTime, fraction: number) => leg.departAt + fract
 /**
  * "What if" for an optional stop: the plan with it slotted in where its detour goes
  * (the replaced leg is split in two, in proportion to straight-line distance).
- * Re-running the schedule on this respects overnights, bookings and fixed times.
+ * Re-running the schedule on this respects overnights and fixed times.
  */
 export function planWithDetour(plan: TripPlan, journeyId: number, detour: Detour, stops: StopDTO[]): TripPlan {
   const byId = new Map(stops.map((s) => [s.id, s]));

@@ -1,14 +1,13 @@
 // Cost analytics: an approximate cost of the trip and a fair per-person split.
-// Each leg's fuel is shared by the people on that leg; a booking by its guests;
-// a per-person ticket only by those present. Pure, runs in the browser.
+// Each leg's fuel is shared by the people on that leg; a per-person ticket only by
+// those present. Pure, runs in the browser.
 
 import type { Schedule } from "./schedule";
-import type { BookingDTO, BookingType, CarDTO, CostExtras, StopDTO, TravellerDTO, TripPlan } from "./types";
+import type { CarDTO, CostExtras, StopDTO, TravellerDTO, TripPlan } from "./types";
 
-export type CostCategory = "fuel" | "stay" | "tickets" | "food" | "other" | "buffer";
+export type CostCategory = "fuel" | "tickets" | "food" | "other" | "buffer";
 export const CATEGORY_LABEL: Record<CostCategory, string> = {
   fuel: "Fuel",
-  stay: "Stay",
   tickets: "Tickets & entry",
   food: "Food",
   other: "Other",
@@ -19,11 +18,9 @@ export type CostItem = {
   category: CostCategory;
   label: string;
   amount: number;
-  confirmed: boolean;
   journeyId: number | null;
   /** traveller id → share */
   shares: Map<number, number>;
-  bookingId?: number;
   stopId?: number;
 };
 
@@ -31,29 +28,17 @@ export type PersonCost = { id: number; name: string; color: string; total: numbe
 
 export type CostReport = {
   total: number;
-  confirmed: number;
-  estimated: number;
-  paid: number;
   /** Amount nobody is assigned to (e.g. a leg with nobody ticked). */
   unassigned: number;
   perHead: number | null;
   people: PersonCost[];
-  byCategory: { category: CostCategory; amount: number; confirmed: number }[];
+  byCategory: { category: CostCategory; amount: number }[];
   byJourney: { journeyId: number | null; amount: number }[];
   items: CostItem[];
   notes: string[];
 };
 
 export const DEFAULT_EXTRAS: CostExtras = { foodPerPersonPerDay: 0, bufferPct: 0, lines: [] };
-
-const BOOKING_CAT: Record<BookingType, CostCategory> = {
-  hotel: "stay",
-  ticket: "tickets",
-  activity: "tickets",
-  restaurant: "food",
-  transport: "other",
-  other: "other",
-};
 
 function split(amount: number, ids: number[]): Map<number, number> {
   const m = new Map<number, number>();
@@ -62,21 +47,15 @@ function split(amount: number, ids: number[]): Map<number, number> {
   return m;
 }
 
-export function bookingTotal(b: BookingDTO, guests: number) {
-  if (b.cost == null) return 0;
-  return b.costBasis === "per_person" ? b.cost * Math.max(guests, 1) : b.cost;
-}
-
 export function computeCosts(input: {
   car: CarDTO | null;
   stops: StopDTO[];
-  bookings: BookingDTO[];
   travellers: TravellerDTO[];
   extras: CostExtras;
   plan: TripPlan | null | undefined;
   schedule: Schedule;
 }): CostReport {
-  const { car, stops, bookings, travellers, extras, plan, schedule } = input;
+  const { car, stops, travellers, extras, plan, schedule } = input;
   const onTrip = travellers.filter((t) => t.onTrip);
   const everyone = onTrip.map((t) => t.id);
   const byId = new Map(stops.map((s) => [s.id, s]));
@@ -95,11 +74,6 @@ export function computeCosts(input: {
       for (const id of [...sg.stopIds, sg.toAnchorId]) placement.set(id, { journeyId: p.journeyId, fromAnchorId: sg.fromAnchorId });
     }
   }
-  const presentAt = (stopId: number | null) => {
-    const pl = stopId ? placement.get(stopId) : undefined;
-    return pl ? onLeg(pl.fromAnchorId) : everyone;
-  };
-
   // Fuel, leg by leg.
   if (car && car.mileageKmpl > 0) {
     for (const p of plan?.journeys ?? []) {
@@ -108,38 +82,18 @@ export function computeCosts(input: {
         const amount = (sg.distanceMeters / 1000 / car.mileageKmpl) * car.fuelPricePerLitre;
         const from = byId.get(sg.fromAnchorId)?.name ?? "?";
         const to = byId.get(sg.toAnchorId)?.name ?? "?";
-        items.push({ category: "fuel", label: `${from} → ${to}`, amount, confirmed: false, journeyId: p.journeyId, shares: split(amount, onLeg(sg.fromAnchorId)) });
+        items.push({ category: "fuel", label: `${from} → ${to}`, amount, journeyId: p.journeyId, shares: split(amount, onLeg(sg.fromAnchorId)) });
       }
     }
   } else notes.push("Add the car's mileage and fuel price in Trip Setup for fuel costs.");
 
-  // Bookings.
-  const ticketed = new Set<number>();
-  for (const b of bookings) {
-    if (b.masked || b.cost == null) continue;
-    const valid = b.guests?.filter((g) => travellers.some((t) => t.id === g));
-    const guests = valid?.length ? valid : presentAt(b.stopId);
-    const amount = bookingTotal(b, guests.length);
-    if (b.stopId && (b.type === "ticket" || b.type === "activity")) ticketed.add(b.stopId);
-    items.push({
-      category: BOOKING_CAT[b.type],
-      label: b.title,
-      amount,
-      confirmed: true,
-      journeyId: b.stopId ? (placement.get(b.stopId)?.journeyId ?? null) : null,
-      shares: split(amount, guests),
-      bookingId: b.id,
-      stopId: b.stopId ?? undefined,
-    });
-  }
-
-  // Ticket estimates for routed stops with no ticket booking.
+  // Entry/ticket estimates for routed stops.
   for (const [stopId, pl] of placement) {
     const s = byId.get(stopId);
-    if (!s?.costPerPerson || ticketed.has(stopId)) continue;
+    if (!s?.costPerPerson) continue;
     const who = onLeg(pl.fromAnchorId);
     const shares = new Map(who.map((id) => [id, s.costPerPerson!]));
-    items.push({ category: "tickets", label: `${s.name} (entry)`, amount: s.costPerPerson * who.length, confirmed: false, journeyId: pl.journeyId, shares, stopId });
+    items.push({ category: "tickets", label: `${s.name} (entry)`, amount: s.costPerPerson * who.length, journeyId: pl.journeyId, shares, stopId });
   }
 
   // Food per person per day: each person pays for the days they're on at least one leg.
@@ -177,7 +131,6 @@ export function computeCosts(input: {
           category: "food",
           label: `Food · day ${d}`,
           amount: who.length * extras.foodPerPersonPerDay,
-          confirmed: false,
           journeyId: dayJourney.get(d) ?? null,
           shares: new Map(who.map((id) => [id, extras.foodPerPersonPerDay])),
         });
@@ -193,7 +146,6 @@ export function computeCosts(input: {
       category: "other",
       label: l.label || "Extra",
       amount,
-      confirmed: false,
       journeyId: null,
       shares: l.perPerson ? new Map(everyone.map((id) => [id, l.amount])) : split(amount, everyone),
     });
@@ -205,7 +157,7 @@ export function computeCosts(input: {
     const sub = items.reduce((t, i) => t + i.amount, 0);
     const shares = new Map<number, number>();
     for (const i of items) for (const [id, v] of i.shares) shares.set(id, (shares.get(id) ?? 0) + v * pct);
-    items.push({ category: "buffer", label: `Buffer ${extras.bufferPct}%`, amount: sub * pct, confirmed: false, journeyId: null, shares });
+    items.push({ category: "buffer", label: `Buffer ${extras.bufferPct}%`, amount: sub * pct, journeyId: null, shares });
   }
 
   const people: PersonCost[] = travellers
@@ -224,32 +176,20 @@ export function computeCosts(input: {
   const total = items.reduce((t, i) => t + i.amount, 0);
   const assigned = people.reduce((t, p) => t + p.total, 0);
   const paying = people.filter((p) => p.total > 0);
-  const cats = new Map<CostCategory, { amount: number; confirmed: number }>();
+  const cats = new Map<CostCategory, number>();
   const journeys = new Map<number | null, number>();
   for (const i of items) {
-    const c = cats.get(i.category) ?? { amount: 0, confirmed: 0 };
-    c.amount += i.amount;
-    if (i.confirmed) c.confirmed += i.amount;
-    cats.set(i.category, c);
+    cats.set(i.category, (cats.get(i.category) ?? 0) + i.amount);
     journeys.set(i.journeyId, (journeys.get(i.journeyId) ?? 0) + i.amount);
   }
-  const paid = bookings.reduce((t, b) => {
-    if (b.masked) return t;
-    if (b.paymentStatus === "paid") return t + (items.find((i) => i.bookingId === b.id)?.amount ?? b.cost ?? 0);
-    if (b.paymentStatus === "partial") return t + (b.paidAmount ?? 0);
-    return t;
-  }, 0);
   if (!travellers.length) notes.push("No crew yet — add people in Admin → Crew to split costs.");
 
   return {
     total,
-    confirmed: items.filter((i) => i.confirmed).reduce((t, i) => t + i.amount, 0),
-    estimated: items.filter((i) => !i.confirmed).reduce((t, i) => t + i.amount, 0),
-    paid,
     unassigned: Math.max(0, total - assigned),
     perHead: paying.length ? assigned / paying.length : null,
     people: people.sort((a, b) => b.total - a.total),
-    byCategory: [...cats].map(([category, v]) => ({ category, ...v })).sort((a, b) => b.amount - a.amount),
+    byCategory: [...cats].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
     byJourney: [...journeys].map(([journeyId, amount]) => ({ journeyId, amount })),
     items,
     notes,

@@ -7,7 +7,6 @@ import { addUsage, assertBudget, chosenEffort, chosenModel, costUsd, emptyUsage,
 import { tripSnapshot } from "@/lib/ai/snapshot";
 import { runTool, TOOL_LABEL, TOOLS, type AiEvent } from "@/lib/ai/tools";
 import { getDb } from "@/db";
-import { loadBookings } from "@/lib/trip/bookings";
 import { loadTravellers } from "@/lib/trip/crew";
 import { computePlan, loadPlanInputs } from "@/lib/trip/plan-server";
 import { fmtDateTime } from "@/lib/trip/schedule";
@@ -91,10 +90,10 @@ export const POST = handler(async (req: NextRequest) => {
         const db = await getDb();
         const inp = await loadPlanInputs(db);
         if (!inp) throw new Error("No trip yet — set one up first");
-        const [{ plan, schedule }, travellers, bookings] = await Promise.all([computePlan(inp), loadTravellers(db, inp.trip.id), loadBookings(db, inp.trip.id, user)]);
+        const [{ plan, schedule }, travellers] = await Promise.all([computePlan(inp), loadTravellers(db, inp.trip.id)]);
         const viewing = inp.viewing.map((v) => `${inp.journeys.find((j) => j.id === v.journeyId)?.name}: backup plan "${v.name}"`);
         const snap =
-          tripSnapshot(inp, plan, schedule, { travellers, bookings }) +
+          tripSnapshot(inp, plan, schedule, { travellers }) +
           (viewing.length ? `\nThe user is viewing ${viewing.join("; ")}. Everything above shows that plan, and your changes go into it only (not the plan the trip follows).` : "");
 
         const history = compact(body.messages);

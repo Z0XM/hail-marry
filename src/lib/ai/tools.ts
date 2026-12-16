@@ -337,7 +337,7 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
       const region = await getRegion();
       if (!isAllowed(region.states, place.state, place.lat, place.lng)) return { error: `Outside the trip region (${region.states.join(", ")})` };
       const dup = ctx.inp.stops.find((s) => (place!.placeId && s.placeId === place!.placeId) || haversineMeters(s, place!) < 150);
-      if (dup) return { error: `Already in the trip as [${dup.id}] ${dup.name}` };
+      if (dup) return { error: `Already in the trip as [${dup.id}] ${dup.name}. To come back to it later (a hotel after sightseeing, say), tell the user to open that stop and press "Add again".` };
       const row = await addStop(
         ctx.user,
         {
@@ -499,7 +499,7 @@ function timetable(schedule: Schedule, stops: StopDTO[], journeyId: number): str
     const drive = leg ? `(drive ${formatDuration(leg.durationSec)}) ` : "";
     const a = st.arriveAt != null ? `${WD(st.arriveAt)} ${fmtTime(st.arriveAt)}` : "start";
     const d = st.departAt != null ? (st.arriveAt != null && WD(st.departAt) === WD(st.arriveAt) ? fmtTime(st.departAt) : `${WD(st.departAt)} ${fmtTime(st.departAt)}`) : "end";
-    const why = st.hold === "overnight" || st.hold === "hotel" ? " overnight" : st.hold === "fixed" ? " fixed leave" : st.waitMin ? ` waits ${st.waitMin}m` : "";
+    const why = st.hold === "overnight" ? " overnight" : st.hold === "fixed" ? " fixed leave" : "";
     return `${drive}[${st.stopId}] ${a} → ${d} ${name(st.stopId)}${why}`;
   });
 }

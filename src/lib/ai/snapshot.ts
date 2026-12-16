@@ -3,12 +3,12 @@ import "server-only";
 
 import { formatDuration, formatKm } from "@/lib/format";
 import { fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
-import type { BookingDTO, StopDTO, TravellerDTO, TripPlan } from "@/lib/trip/types";
+import type { StopDTO, TravellerDTO, TripPlan } from "@/lib/trip/types";
 import type { PlanInputs } from "@/lib/trip/plan-server";
 
 const WD = (ms: number) => new Date(ms + 330 * 60_000).toLocaleDateString("en-IN", { weekday: "short", timeZone: "UTC" });
 
-export function tripSnapshot(inp: PlanInputs, plan: TripPlan, schedule: Schedule, opts: { travellers: TravellerDTO[]; bookings: BookingDTO[]; detail?: boolean }) {
+export function tripSnapshot(inp: PlanInputs, plan: TripPlan, schedule: Schedule, opts: { travellers: TravellerDTO[]; detail?: boolean }) {
   const { trip, journeys, stops, car } = inp;
   const byId = new Map(stops.map((s) => [s.id, s]));
   const name = (id: number) => byId.get(id)?.name ?? `#${id}`;
@@ -38,7 +38,7 @@ export function tripSnapshot(inp: PlanInputs, plan: TripPlan, schedule: Schedule
               : st.arriveAt != null
                 ? `arrive ${WD(st.arriveAt)} ${fmtTime(st.arriveAt)}`
                 : "";
-        L.push(`[${s.id}] ${when} ${s.name} (${describe(s)}${st.hold === "overnight" || st.hold === "hotel" ? ", overnight" : ""}${st.waitMin ? `, waits ${st.waitMin}m` : ""})`);
+        L.push(`[${s.id}] ${when} ${s.name} (${describe(s)}${st.hold === "overnight" ? ", overnight" : ""})`);
       }
     } else if (p?.ready) {
       for (const id of p.sequence) L.push(`[${id}] ${name(id)} (${describe(byId.get(id))})`);
@@ -51,16 +51,6 @@ export function tripSnapshot(inp: PlanInputs, plan: TripPlan, schedule: Schedule
     if (off.length) L.push(`Turned off: ${off.map((s) => `[${s.id}] ${s.name}`).join("; ")}`);
   }
 
-  const bk = opts.bookings.filter((b) => !b.masked);
-  if (bk.length) {
-    L.push("");
-    L.push("## Bookings");
-    for (const b of bk) {
-      const at = b.stopId ? ` at [${b.stopId}] ${name(b.stopId)}` : "";
-      const t = [b.startsAt && `from ${fmtDateTime(Date.parse(b.startsAt))}`, b.endsAt && `to ${fmtDateTime(Date.parse(b.endsAt))}`].filter(Boolean).join(" ");
-      L.push(`- ${b.type}: ${b.title}${at} ${t}${b.cost != null ? ` ₹${b.cost}${b.costBasis === "per_person" ? "/person" : ""}` : ""} (${b.paymentStatus})`);
-    }
-  }
   const issues = schedule.conflicts.filter((c) => c.level !== "info");
   if (issues.length) {
     L.push("");

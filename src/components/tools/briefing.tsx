@@ -1,6 +1,6 @@
 "use client";
 
-import { BedDouble, Car, CloudFog, Fuel, Moon, Sunrise, Ticket, TriangleAlert } from "lucide-react";
+import { BedDouble, Car, CloudFog, Fuel, Moon, Sunrise, TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { useNow } from "@/components/trip/itinerary-view";
 import { useUI } from "@/components/trip/store";
@@ -22,7 +22,7 @@ function briefDay(schedule: Schedule, now: number) {
 }
 
 /**
- * Morning briefing: today's drive, stops, bookings, weather and fuel at a glance.
+ * Morning briefing: today's drive, stops, weather and fuel at a glance.
  * Opens by itself once a day during the trip; always available from Tools.
  */
 export function Briefing({ bundle, view, schedule, refuels, auto }: { bundle: TripBundle; view: ViewData; schedule: Schedule; refuels: RefuelPoint[]; auto: boolean }) {
@@ -52,7 +52,6 @@ export function Briefing({ bundle, view, schedule, refuels, auto }: { bundle: Tr
   const shown = schedule.journeys.filter((j) => view.visibleIds.has(j.journeyId));
   const legs = shown.flatMap((j) => j.legs).filter((l) => istDay(l.departAt) === day || istDay(l.arriveAt) === day);
   const stops = shown.flatMap((j) => j.stops).filter((st) => (st.arriveAt != null && istDay(st.arriveAt) === day) || (st.departAt != null && istDay(st.departAt) === day));
-  const bookings = bundle.bookings.filter((b) => b.startsAt && istDay(Date.parse(b.startsAt)) === day);
   const fuel = refuels.filter((r) => istDay(r.eta) === day && view.visibleIds.has(r.journeyId));
   const issues = schedule.conflicts.filter((c) => c.level !== "info" && (!c.stopId || stops.some((s) => s.stopId === c.stopId)));
   const driveSec = legs.reduce((t, l) => t + l.durationSec, 0);
@@ -96,7 +95,7 @@ export function Briefing({ bundle, view, schedule, refuels, auto }: { bundle: Tr
             {stops.map((st) => {
               const s = byId.get(st.stopId);
               if (!s) return null;
-              const night = st.hold === "overnight" || st.hold === "hotel";
+              const night = st.hold === "overnight";
               return (
                 <li key={st.stopId} className="flex items-center gap-2 text-xs">
                   <span className="w-11 shrink-0 font-mono text-muted-foreground">{fmtTime(st.arriveAt ?? st.departAt!)}</span>
@@ -108,16 +107,6 @@ export function Briefing({ bundle, view, schedule, refuels, auto }: { bundle: Tr
             })}
           </ol>
 
-          {bookings.length > 0 && (
-            <div className="space-y-1">
-              {bookings.map((b) => (
-                <div key={b.id} className="flex items-center gap-2 text-xs">
-                  <Ticket className="size-3.5 text-primary" /> {b.title} · {fmtTime(Date.parse(b.startsAt!))}
-                  {b.confirmationNo && <span className="font-mono text-[10px] text-muted-foreground">ref {b.confirmationNo}</span>}
-                </div>
-              ))}
-            </div>
-          )}
           {fuel.length > 0 && (
             <div className="flex items-center gap-2 text-xs">
               <Fuel className="size-3.5 text-warning" /> Refuel around {fuel.map((f) => fmtTime(f.eta)).join(", ")}

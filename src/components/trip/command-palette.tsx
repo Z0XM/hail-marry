@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { CalendarCheck, CalendarClock, Eye, Flag, IndianRupee, Layers, MapPin, Palette, Plus, Redo2, Search, Settings2, Shield, StickyNote, Undo2 } from "lucide-react";
+import { CalendarClock, Eye, Flag, IndianRupee, Layers, MapPin, Palette, Redo2, Search, Settings2, Shield, StickyNote, Undo2 } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -88,20 +88,10 @@ export function CommandPalette({ bundle, user, focusSearch }: { bundle: TripBund
           <CommandItem onSelect={run(() => ui.setPanel("plan"))}>
             <CalendarClock /> Day-by-day plan
           </CommandItem>
-          <CommandItem onSelect={run(() => ui.setPanel("bookings"))}>
-            <CalendarCheck /> Bookings
-          </CommandItem>
           {user && (
-            <>
-              <CommandItem onSelect={run(() => ui.setPanel("costs"))}>
-                <IndianRupee /> Costs &amp; per-head split
-              </CommandItem>
-              {bundle?.trip && (
-                <CommandItem onSelect={run(() => ui.setBookingDraft({}))}>
-                  <Plus /> New booking
-                </CommandItem>
-              )}
-            </>
+            <CommandItem onSelect={run(() => ui.setPanel("costs"))}>
+              <IndianRupee /> Cost estimate &amp; per-head split
+            </CommandItem>
           )}
           <CommandItem onSelect={run(() => ui.toggleLayer("days"))}>
             <Palette /> {ui.layers.days ? "Colour route by journey" : "Colour route by day"}

@@ -243,7 +243,7 @@ export function ToolsPanel({ bundle, view, schedule, user, refuels }: { bundle: 
             .txt
           </Button>
         </div>
-        <p className="mt-1 text-[10px] text-muted-foreground">Calendar has every drive, stop and booking; GPX opens in OsmAnd, Organic Maps or Google My Maps.</p>
+        <p className="mt-1 text-[10px] text-muted-foreground">Calendar has every drive and stop; GPX opens in OsmAnd, Organic Maps or Google My Maps.</p>
       </section>
 
       {selPoint && (

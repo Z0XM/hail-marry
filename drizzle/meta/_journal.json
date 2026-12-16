@@ -71,6 +71,13 @@
       "when": 1796849227511,
       "tag": "0009_journey_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797453803244,
+      "tag": "0010_hotel_overnight",
+      "breakpoints": true
     }
   ]
 }

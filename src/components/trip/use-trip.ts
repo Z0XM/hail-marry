@@ -8,7 +8,7 @@ import type { PlaceSummary } from "@/lib/geo/types";
 import { computeCosts, type CostReport } from "@/lib/trip/costs";
 import { formatPlanView, PLAN_VIEW_COOKIE, planShade, type JourneyPlanDTO, type PlanView } from "@/lib/trip/plan-variants";
 import { buildSchedule, type Schedule } from "@/lib/trip/schedule";
-import type { BookingDTO, CostExtras, JourneyDTO, JourneyPlan, NoteDTO, Plan, StopDTO, TripBundle, TripPlan, Visibility } from "@/lib/trip/types";
+import type { CostExtras, JourneyDTO, JourneyPlan, NoteDTO, Plan, StopDTO, TripBundle, TripPlan, Visibility } from "@/lib/trip/types";
 import { useUI } from "./store";
 
 export function useTrip() {
@@ -21,7 +21,7 @@ export function usePlan(bundle: TripBundle | undefined) {
     if (!bundle?.trip) return null;
     const t = bundle.timing.trafficAware; // traffic pass depends on the schedule too
     return JSON.stringify([
-      t && [bundle.timing, bundle.trip.departureAt, bundle.journeys, bundle.stops.map((s) => [s.overnight, s.fixedDepartAt]), bundle.bookings.map((b) => [b.stopId, b.startsAt, b.endsAt])],
+      t && [bundle.timing, bundle.trip.departureAt, bundle.journeys, bundle.stops.map((s) => [s.overnight, s.fixedDepartAt])],
       bundle.car?.mileageKmpl,
       bundle.car?.fuelPricePerLitre,
       bundle.journeys.map((j) => j.id),
@@ -115,7 +115,6 @@ export function useSchedule(bundle: TripBundle | undefined, plan: TripPlan | nul
         trip: bundle?.trip ?? null,
         journeys: bundle?.journeys ?? [],
         stops: bundle?.stops ?? [],
-        bookings: bundle?.bookings ?? [],
         travellers: bundle?.travellers ?? [],
         timing: bundle?.timing ?? { dayStart: "07:30", nightStart: "22:00", nightEnd: "05:00", maxDriveHours: 10, minSleepHours: 7, trafficAware: false },
         plan,
@@ -130,7 +129,6 @@ export function useCosts(bundle: TripBundle | undefined, plan: TripPlan | null |
     return computeCosts({
       car: bundle.car,
       stops: bundle.stops,
-      bookings: bundle.bookings,
       travellers: bundle.travellers,
       extras: bundle.trip.costExtras,
       plan,
@@ -139,30 +137,17 @@ export function useCosts(bundle: TripBundle | undefined, plan: TripPlan | null |
   }, [bundle, plan, schedule]);
 }
 
-export function useBookingActions() {
+export function useCostActions() {
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: ["trip"] });
-  const fail = (e: Error) => {
-    toast.error(e.message);
-    throw e;
-  };
   return {
-    save: (id: number | undefined, data: Partial<BookingDTO>) =>
-      (id
-        ? api<{ ok: true }>(`/api/bookings/${id}`, { method: "PATCH", json: data }).then(() => ({ id }))
-        : api<{ id: number }>("/api/bookings", { method: "POST", json: data })
-      ).then((r) => {
-        refresh();
-        return r;
-      }, fail),
-    remove: (id: number) => api(`/api/bookings/${id}`, { method: "DELETE" }).then(refresh, fail),
-    upload: async (bookingId: number, file: File) => {
-      const form = new FormData();
-      form.append("file", file);
-      return api(`/api/bookings/${bookingId}/files`, { method: "POST", body: form }).then(refresh, fail);
-    },
-    removeFile: (fileId: number) => api(`/api/files/${fileId}`, { method: "DELETE" }).then(refresh, fail),
-    saveExtras: (extras: CostExtras) => api("/api/trip/costs", { method: "PUT", json: extras }).then(refresh, fail),
+    saveExtras: (extras: CostExtras) =>
+      api("/api/trip/costs", { method: "PUT", json: extras }).then(
+        () => qc.invalidateQueries({ queryKey: ["trip"] }),
+        (e: Error) => {
+          toast.error(e.message);
+          throw e;
+        },
+      ),
   };
 }
 
@@ -234,6 +219,24 @@ export function useTripActions() {
         () => api<{ stop: StopDTO }>(`/api/trip/stops/${id}`, { method: "PATCH", json: patch }),
         (r) => label ?? `Updated ${r.stop.name}`,
       ),
+    /** Same place again later in the journey (back to the hotel…): goes last on its leg, order pinned. */
+    repeatStop: (stop: StopDTO, plan: JourneyPlan | undefined, anchors: StopDTO[]) => {
+      let segment: number | null = null;
+      let legIds: number[] = [];
+      if (plan?.ready) {
+        let k = plan.segments.findIndex((sg) => sg.stopIds.includes(stop.id));
+        if (k < 0 && stop.kind === "anchor") {
+          // A base you leave from and come back to: the leg after it (the one before, for the last stop).
+          const a = [...anchors].sort((x, y) => x.order - y.order).findIndex((x) => x.id === stop.id);
+          k = Math.min(Math.max(a, 0), plan.segments.length - 1);
+        }
+        if (k >= 0) [segment, legIds] = [k, plan.segments[k].stopIds];
+      }
+      return edit(
+        () => api<{ stop: StopDTO }>(`/api/trip/stops/${stop.id}/repeat`, { method: "POST", json: { segment, legIds } }),
+        () => `Added ${stop.name} again${segment != null ? " — use the arrows to move it" : ""}`,
+      );
+    },
     deleteStop: (stop: StopDTO) =>
       edit(() => api(`/api/trip/stops/${stop.id}`, { method: "DELETE" }), () => `Removed ${stop.name}`),
     setDeparture: (journeyId: number, departureAt: number, label: string) =>

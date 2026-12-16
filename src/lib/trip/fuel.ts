@@ -1,5 +1,5 @@
 // Fuel planner: where to refuel so the tank never drops into the reserve.
-// Assumes a full tank at the start of each journey; real refuels (fuel log) reset the count.
+// Assumes a full tank at the start of each journey.
 
 import { decodePolyline, haversineMeters } from "@/lib/geo/polyline";
 import { etaAlong, type Schedule } from "./schedule";

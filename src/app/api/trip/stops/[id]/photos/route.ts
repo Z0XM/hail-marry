@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { handler } from "@/lib/api";
 import { HttpError, requireUser } from "@/lib/auth/session";
-import { addPhoto } from "@/lib/trip/ledger";
+import { addPhoto } from "@/lib/trip/photos";
 
 export const POST = handler(async (req: NextRequest, ctx: RouteContext<"/api/trip/stops/[id]/photos">) => {
   const user = await requireUser();

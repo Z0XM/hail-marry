@@ -11,10 +11,9 @@ import { applyBatch, BATCH_FIELDS, type PlanBatch } from "./plan-batch";
 import { backupSettings, loadPlanRows, pickBackups, readPlanView, settingsOf, toPlanDTO, viewedBackups, writePlanStops } from "./plan-view";
 import { overlayPlans, PLAN_FIELDS, stopInPlan, type PlanStopFields } from "./plan-variants";
 import { bestJourneyFor } from "./planner";
-import { loadBookings } from "./bookings";
 import { DEFAULT_EXTRAS } from "./costs";
 import { loadTravellers } from "./crew";
-import { loadLedger } from "./ledger";
+import { loadPhotos } from "./photos";
 import type { CarDTO, CostExtras, JourneyDTO, NoteDTO, StopDTO, TripBundle, TripDTO } from "./types";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -87,10 +86,10 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
   const [region, timing] = await Promise.all([getRegion(), getSetting("timing")]);
   const trip = await getActiveTrip(db);
   if (!trip) {
-    return { trip: null, car: null, journeys: [], stops: [], plans: [], planView: {}, notes: [], bookings: [], travellers: [], expenses: [], fuelLogs: [], checklists: [], photos: [], timing, region, canUndo: false, canRedo: false };
+    return { trip: null, car: null, journeys: [], stops: [], plans: [], planView: {}, notes: [], travellers: [], photos: [], timing, region, canUndo: false, canRedo: false };
   }
 
-  const [journeys, stops, car, notes, changes, bookings, travellers, ledger, planRows, view] = await Promise.all([
+  const [journeys, stops, car, notes, changes, travellers, photos, planRows, view] = await Promise.all([
     loadJourneys(db, trip.id),
     loadStops(db, trip.id),
     trip.carId ? db.select().from(schema.cars).where(eq(schema.cars.id, trip.carId)).then((r) => r[0]) : null,
@@ -98,9 +97,8 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     viewer
       ? db.select({ undone: schema.changes.undone }).from(schema.changes).where(eq(schema.changes.tripId, trip.id))
       : [],
-    loadBookings(db, trip.id, viewer),
     viewer ? loadTravellers(db, trip.id) : [],
-    viewer ? loadLedger(db, trip.id) : { expenses: [], fuelLogs: [], checklists: [], photos: [] },
+    viewer ? loadPhotos(db, trip.id) : [],
     loadPlanRows(db, trip.id),
     viewer ? readPlanView() : {},
   ]);
@@ -121,9 +119,8 @@ export async function getBundle(viewer: User | null): Promise<TripBundle> {
     plans: planRows.map(toPlanDTO),
     planView: Object.fromEntries([...backups].map(([j, r]) => [j, r.id])),
     notes,
-    bookings,
     travellers,
-    ...ledger,
+    photos,
     timing,
     region,
     canUndo: changes.some((c) => !c.undone),
@@ -310,9 +307,11 @@ export async function addStop(user: User, input: StopInput, viaAi = false) {
   const maxOrder = Math.max(0, ...all.map((s) => s.order));
   // Added while looking at a backup plan: on in that plan only (off in the default).
   const backup = (await viewedBackups(db, trip.id)).get(journeyId);
+  // A hotel is somewhere you sleep, unless you say otherwise (switch it off for a bag drop).
+  const overnight = input.kind === "hotel";
   const [stop] = await db
     .insert(schema.stops)
-    .values({ ...input, ...(backup ? { enabled: false } : {}), journeyId, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
+    .values({ overnight, ...input, ...(backup ? { enabled: false } : {}), journeyId, tripId: trip.id, order: maxOrder + 1, createdBy: user.id })
     .returning();
   let planAfter = null;
   if (backup) {
@@ -359,6 +358,7 @@ export async function updateStop(user: User, id: number, patch: StopPatch, viaAi
   if (before.kind === "anchor" && (patch.enabled === false || patch.priority === "secondary")) {
     throw new HttpError(400, "Start, end and main cities are always part of the trip");
   }
+  if (patch.kind === "hotel" && before.kind !== "hotel" && patch.overnight === undefined) patch = { ...patch, overnight: true };
   if (patch.journeyId !== undefined && patch.journeyId !== before.journeyId) {
     if (before.kind === "anchor") throw new HttpError(400, "Change main stops in Trip Setup");
     const journeys = await loadJourneys(db, trip.id);
@@ -416,6 +416,85 @@ export async function deleteStop(user: User, id: number) {
     before: { stops: [before] as never },
     after: { stops: [] },
   });
+}
+
+/**
+ * Visit a place again (a hotel you come back to, say): copies the stop into the same journey.
+ * `legIds` is leg `segment`'s stop order as shown; the copy goes last and that order is pinned,
+ * so the optimiser can't fold it back next to the first visit. One undo step.
+ */
+export async function repeatStop(user: User, id: number, segment: number | null, legIds: number[]) {
+  const db = await getDb();
+  const trip = await requireActiveTrip(db);
+  const [src] = await db.select().from(schema.stops).where(and(eq(schema.stops.id, id), eq(schema.stops.tripId, trip.id)));
+  if (!src) throw new HttpError(404, "Stop not found");
+  const leg = segment == null ? [] : await db.select().from(schema.stops).where(and(eq(schema.stops.tripId, trip.id), inArray(schema.stops.id, legIds.length ? legIds : [-1])));
+  if (leg.length !== legIds.length || leg.some((s) => s.kind === "anchor" || s.journeyId !== src.journeyId)) throw new HttpError(400, "Bad stop list");
+  const backup = (await viewedBackups(db, trip.id)).get(src.journeyId);
+  const seenSrc = backup ? stopInPlan(toStopDTO(src), settingsOf(backup)) : toStopDTO(src);
+  const maxOrder = Math.max(0, ...(await loadStops(db, trip.id)).map((s) => s.order));
+  const copy: typeof schema.stops.$inferInsert = {
+    tripId: trip.id,
+    journeyId: src.journeyId,
+    name: src.name,
+    address: src.address,
+    lat: src.lat,
+    lng: src.lng,
+    placeId: src.placeId,
+    kind: src.kind === "anchor" ? "visit" : src.kind,
+    priority: segment == null ? seenSrc.priority : "primary",
+    dwellMin: seenSrc.dwellMin,
+    overnight: seenSrc.overnight,
+    costPerPerson: src.costPerPerson,
+    notes: src.notes,
+    phone: src.phone,
+    website: src.website,
+    details: src.details,
+    source: "manual",
+    state: "accepted",
+    segment,
+    orderLocked: segment != null,
+    order: maxOrder + 1,
+    createdBy: user.id,
+    // Added while looking at a backup plan: on in that plan only.
+    enabled: !backup,
+  };
+  const [stop] = await db.insert(schema.stops).values(copy).returning();
+  const ids = segment == null ? [] : [...legIds, stop.id];
+  const summary = `Added ${src.name} again`;
+
+  if (backup) {
+    const seen = new Map(leg.map((r) => [r.id, stopInPlan(toStopDTO(r), settingsOf(backup))]));
+    seen.set(stop.id, { ...toStopDTO(stop), enabled: true });
+    const base = Math.min(maxOrder + 1, ...[...seen.values()].map((s) => s.order));
+    const updates = new Map<number, Partial<PlanStopFields>>([[stop.id, { enabled: true }]]);
+    for (const [i, sid] of ids.entries()) updates.set(sid, { ...updates.get(sid), order: base + i, orderLocked: true, segment });
+    const planAfter = await writePlanStops(db, backup, updates, seen);
+    await recordChange(db, {
+      tripId: trip.id,
+      userId: user.id,
+      action: "add_stop",
+      summary: `${backup.name}: ${summary}`,
+      before: { stops: [], journeyPlans: [backup] as never },
+      after: { stops: [stop] as never, journeyPlans: [planAfter] as never },
+    });
+    return stop;
+  }
+
+  const base = Math.min(maxOrder + 1, ...leg.map((s) => s.order));
+  for (const [i, sid] of ids.entries()) {
+    await db.update(schema.stops).set({ order: base + i, orderLocked: true, segment }).where(eq(schema.stops.id, sid));
+  }
+  const after = ids.length ? await db.select().from(schema.stops).where(inArray(schema.stops.id, ids)) : [stop];
+  await recordChange(db, {
+    tripId: trip.id,
+    userId: user.id,
+    action: "add_stop",
+    summary,
+    before: { stops: leg as never },
+    after: { stops: after as never },
+  });
+  return after.find((s) => s.id === stop.id) ?? stop;
 }
 
 /**

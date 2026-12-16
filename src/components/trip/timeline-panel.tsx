@@ -1,6 +1,6 @@
 "use client";
 
-import { BedDouble, CalendarClock, CircleAlert, CloudFog, Info, Lock, Moon, Settings2, Ticket, TriangleAlert, Users } from "lucide-react";
+import { CalendarClock, CircleAlert, CloudFog, Info, Lock, Moon, Settings2, TriangleAlert, Users } from "lucide-react";
 import { Fragment, useState } from "react";
 import { drift } from "@/components/live/mission-bar";
 import { DAY_COLORS } from "@/components/map/layers";
@@ -18,8 +18,6 @@ import type { ViewData } from "./use-trip";
 
 const HOLD: Partial<Record<StopTime["hold"], { icon: typeof Moon; label: string }>> = {
   overnight: { icon: Moon, label: "overnight" },
-  hotel: { icon: BedDouble, label: "hotel" },
-  slot: { icon: Ticket, label: "booked slot" },
   fixed: { icon: Lock, label: "fixed time" },
 };
 
@@ -100,7 +98,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
                   )}
                   {leg && <LegRow leg={leg} weather={weather} />}
                   {leg && progress && progress.leg.fromId === leg.fromId && progress.leg.toId === leg.toId && <NowRow fraction={progress.fraction} eta={progress.etaNext} driftMin={progress.driftMin} offRoute={progress.offRoute} />}
-                  <StopRow st={st} name={byId.get(st.stopId)?.name ?? "?"} anchor={byId.get(st.stopId)?.kind === "anchor"} onClick={() => pick(st.stopId)} bookings={bundle.bookings.filter((b) => b.stopId === st.stopId).length} weather={weather} />
+                  <StopRow st={st} name={byId.get(st.stopId)?.name ?? "?"} anchor={byId.get(st.stopId)?.kind === "anchor"} onClick={() => pick(st.stopId)} weather={weather} />
                 </Fragment>
               );
             })}
@@ -115,7 +113,7 @@ export function TimelinePanel({ bundle, view, schedule, user }: { bundle: TripBu
   );
 }
 
-function StopRow({ st, name, anchor, onClick, bookings, weather }: { st: StopTime; name: string; anchor: boolean; onClick: () => void; bookings: number; weather: WeatherMap }) {
+function StopRow({ st, name, anchor, onClick, weather }: { st: StopTime; name: string; anchor: boolean; onClick: () => void; weather: WeatherMap }) {
   const hold = HOLD[st.hold];
   const span = st.arriveAt != null && st.departAt != null && st.departAt - st.arriveAt;
   return (
@@ -136,8 +134,6 @@ function StopRow({ st, name, anchor, onClick, bookings, weather }: { st: StopTim
               <hold.icon className="size-3" /> {hold.label}
             </span>
           )}
-          {st.waitMin > 0 && <span className="text-warning">wait {formatDuration(st.waitMin * 60)}</span>}
-          {bookings > 0 && <span>· {bookings} booking{bookings > 1 ? "s" : ""}</span>}
           <WeatherChip w={weather[`s${st.stopId}`]} />
         </div>
       </div>

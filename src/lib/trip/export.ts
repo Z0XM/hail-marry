@@ -48,18 +48,10 @@ export function buildIcs(bundle: TripBundle, schedule: Schedule) {
     for (const st of js.stops) {
       const s = byId.get(st.stopId);
       if (!s || st.arriveAt == null || st.departAt == null) continue;
-      const brief = s.kind === "anchor" && st.hold !== "overnight" && st.hold !== "hotel" && st.departAt - st.arriveAt < 30 * 60_000;
+      const brief = s.kind === "anchor" && st.hold !== "overnight" && st.departAt - st.arriveAt < 30 * 60_000;
       if (brief) continue;
       add(`stop-${s.id}`, st.arriveAt, st.departAt, `📍 ${s.name}`, [`LOCATION:${esc(s.address ?? s.name)}`, `GEO:${s.lat.toFixed(6)};${s.lng.toFixed(6)}`, ...(s.notes ? [`DESCRIPTION:${esc(s.notes)}`] : [])]);
     }
-  }
-  for (const b of bundle.bookings) {
-    if (!b.startsAt) continue;
-    const start = Date.parse(b.startsAt);
-    const end = b.endsAt ? Date.parse(b.endsAt) : start + 3600_000;
-    const desc = [b.provider, b.confirmationNo && `Ref ${b.confirmationNo}`, b.phone, b.address].filter(Boolean).join("\n");
-    // Hotels: just check-in as an hour-long event (a multi-day block clutters calendars).
-    add(`booking-${b.id}`, start, b.type === "hotel" ? start + 3600_000 : end, `${b.type === "hotel" ? "🏨 Check in: " : "🎟 "}${b.title}`, desc ? [`DESCRIPTION:${esc(desc)}`] : []);
   }
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hail Marry//Trip//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${esc(bundle.trip?.name ?? "Trip")}`, ...ev.flat(), "END:VCALENDAR"];
   return lines.map(fold).join("\r\n") + "\r\n";
@@ -102,9 +94,8 @@ export function buildItineraryText(bundle: TripBundle, schedule: Schedule) {
       }
       if (leg) out.push(`   🚗 ${formatDuration(leg.durationSec)} · ${formatKm(leg.distanceMeters)}${leg.night ? " · night" : ""}`);
       const when = st.arriveAt != null && st.departAt != null ? `${fmtTime(st.arriveAt)}–${fmtTime(st.departAt)}` : st.departAt != null ? `leave ${fmtTime(st.departAt)}` : `arrive ${fmtTime(st.arriveAt!)}`;
-      const night = st.hold === "overnight" || st.hold === "hotel" ? " (overnight)" : "";
+      const night = st.hold === "overnight" ? " (overnight)" : "";
       out.push(`${when}  ${s.name}${night}`);
-      for (const b of bundle.bookings.filter((x) => x.stopId === s.id && !x.masked)) out.push(`   🎫 ${b.title}${b.startsAt ? ` · ${fmtTime(Date.parse(b.startsAt))}` : ""}${b.confirmationNo ? ` · ref ${b.confirmationNo}` : ""}`);
     }
   }
   out.push("", "Times in IST · via Hail Marry");

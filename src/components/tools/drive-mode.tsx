@@ -100,7 +100,7 @@ export function DriveMode({ bundle, view, schedule, refuels, crew }: { bundle: T
     const idx = js ? js.stops.findIndex((st) => st.stopId === progress.nextStopId) : -1;
     for (const st of js && idx >= 0 ? js.stops.slice(idx) : []) {
       const s = byId.get(st.stopId);
-      if (!s || s.kind === "anchor" || st.hold === "overnight" || st.hold === "hotel" || st.hold === "slot" || st.hold === "fixed") break;
+      if (!s || s.kind === "anchor" || st.hold === "overnight" || st.hold === "fixed") break;
       if (s.dwellMin >= 20) catchUp.push({ id: s.id, name: s.name, dwell: s.dwellMin });
     }
     catchUp = catchUp.slice(0, 2);

@@ -6,7 +6,7 @@ import { PlaceNotesCard } from "@/components/ai/place-notes-card";
 import { LeaveShifter } from "./leave-shift";
 import { StopDetails } from "./stop-details";
 import { directionsUrls } from "@/lib/geo/gmaps";
-import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
+import { BatteryCharging, BatteryMedium, CloudFog, ExternalLink, Footprints, Loader2, MapPin, Moon, Navigation, Plus, Repeat2, StickyNote, Trash2, TriangleAlert, Users, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,11 +20,9 @@ import { initials } from "@/components/live/live-layers";
 import { drift, STATUS_LABEL } from "@/components/live/mission-bar";
 import { computeProgress } from "@/lib/live/progress";
 import { timeAgo } from "@/lib/format";
-import { BOOKING_ICON, bookingWhen } from "./bookings-panel";
 import { NoteComposer } from "./note-composer";
 import { NoteItem } from "./note-item";
 import { useUI } from "./store";
-import { useIsMobile } from "./use-mobile";
 import { JOURNEY_COLORS, useTripActions } from "./use-trip";
 
 export const KIND_LABEL: Record<StopKind, string> = {
@@ -212,10 +210,7 @@ function StopView({
   const crew = !!user;
   const position = journeyPlan?.sequence.indexOf(stop.id);
   const time = schedule.stopTimes.get(stop.id);
-  const bookings = bundle.bookings.filter((b) => b.stopId === stop.id);
   const conflicts = schedule.conflicts.filter((c) => c.stopId === stop.id && c.level !== "info");
-  const setBookingDraft = useUI((s) => s.setBookingDraft);
-  const mobile = useIsMobile();
   // Optional stop: re-run the schedule with it slotted in, to show its times and the knock-on effect.
   const whatIf = (() => {
     if (!detour || !plan || !stop.enabled) return null;
@@ -223,7 +218,6 @@ function StopView({
       trip: bundle.trip,
       journeys: bundle.journeys,
       stops: bundle.stops,
-      bookings: bundle.bookings,
       travellers: bundle.travellers,
       timing: bundle.timing,
       plan: planWithDetour(plan, stop.journeyId, detour, bundle.stops),
@@ -274,7 +268,7 @@ function StopView({
           <Stat
             label="time there"
             value={time.arriveAt != null && time.departAt != null ? formatDuration((time.departAt - time.arriveAt) / 1000) : "—"}
-            sub={time.hold === "overnight" || time.hold === "hotel" ? "overnight" : time.waitMin ? `incl. ${time.waitMin}m wait` : undefined}
+            sub={time.hold === "overnight" ? "overnight" : undefined}
           />
         </div>
       )}
@@ -318,7 +312,7 @@ function StopView({
             </div>
           )}
           {whatIf.after - whatIf.before > (detour!.extraSec + stop.dwellMin * 60) * 1000 + 15 * 60_000 && (
-            <p className="text-[11px] text-warning">Pushes a later stop past a booking, fixed time or into the next morning — the end moves more than the detour itself.</p>
+            <p className="text-[11px] text-warning">Pushes a later stop past a fixed time or into the next morning — the end moves more than the detour itself.</p>
           )}
         </div>
       )}
@@ -439,35 +433,6 @@ function StopView({
         </div>
       )}
 
-      {(bookings.length > 0 || crew) && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="hud-label">bookings</span>
-            {crew && !mobile && (
-              <Button size="xs" variant="ghost" onClick={() => setBookingDraft({ stopId: stop.id })}>
-                <Plus /> Booking
-              </Button>
-            )}
-          </div>
-          {bookings.length === 0 && <p className="text-xs text-muted-foreground">Nothing booked here.</p>}
-          {bookings.map((b) => {
-            const Icon = BOOKING_ICON[b.type];
-            return (
-              <button
-                key={b.id}
-                disabled={!crew || mobile}
-                onClick={() => setBookingDraft({ id: b.id })}
-                className="flex w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left text-xs enabled:hover:border-primary/50"
-              >
-                <Icon className="size-3.5 text-primary" />
-                <span className="truncate">{b.title}</span>
-                <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{bookingWhen(b)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="hud-label">crew notes</span>
@@ -493,17 +458,32 @@ function StopView({
         <a href={mapsLink(stop.lat, stop.lng, stop.placeId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary">
           <MapPin className="size-3" /> Open in Google Maps
         </a>
-        {crew && !isAnchor && (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={async () => {
-              await actions.deleteStop(stop);
-              select(null);
-            }}
-          >
-            <Trash2 className="text-destructive" /> Remove
-          </Button>
+        {crew && (
+          <div className="flex gap-1">
+            <Button
+              size="xs"
+              variant="ghost"
+              title="Come back here later, e.g. to the hotel after sightseeing. The copy goes at the end of the leg; move it with the arrows."
+              onClick={async () => {
+                const r = await actions.repeatStop(stop, journeyPlan, anchors);
+                select({ kind: "stop", stopId: r.stop.id });
+              }}
+            >
+              <Repeat2 /> Add again
+            </Button>
+            {!isAnchor && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={async () => {
+                  await actions.deleteStop(stop);
+                  select(null);
+                }}
+              >
+                <Trash2 className="text-destructive" /> Remove
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>

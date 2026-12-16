@@ -7,11 +7,10 @@ import { Input } from "@/components/ui/input";
 import { CATEGORY_LABEL, rupees, type CostReport } from "@/lib/trip/costs";
 import type { CostExtras, TripBundle } from "@/lib/trip/types";
 import { cn } from "@/lib/utils";
-import { useBookingActions } from "./use-trip";
+import { useCostActions } from "./use-trip";
 
 const CAT_COLOR: Record<string, string> = {
   fuel: "#FF6A00",
-  stay: "#22D3EE",
   tickets: "#A3E635",
   food: "#F472B6",
   other: "#FACC15",
@@ -27,14 +26,9 @@ export function CostsPanel({ bundle, report }: { bundle: TripBundle; report: Cos
   return (
     <div className="flex-1 space-y-3 overflow-y-auto p-2">
       <div className="grid grid-cols-2 gap-2">
-        <Tile label="trip total" value={rupees(report.total)} sub={`${rupees(report.confirmed)} booked · ${rupees(report.estimated)} est.`} />
+        <Tile label="trip total" value={rupees(report.total)} sub="estimate" />
         <Tile label="per head (avg)" value={report.perHead != null ? rupees(report.perHead) : "—"} sub={`${report.people.filter((p) => p.total > 0).length} people`} accent />
       </div>
-      {report.paid > 0 && (
-        <div className="font-mono text-[11px] text-muted-foreground">
-          <span className="text-success">{rupees(report.paid)} already paid</span> · {rupees(Math.max(0, report.confirmed - report.paid))} of bookings still due
-        </div>
-      )}
 
       {report.byCategory.length > 0 && (
         <section>
@@ -104,7 +98,6 @@ export function CostsPanel({ bundle, report }: { bundle: TripBundle; report: Cos
               <div key={k} className="flex items-center gap-1.5 text-xs">
                 <span className="size-1.5 shrink-0 rounded-full" style={{ background: CAT_COLOR[i.category] }} />
                 <span className="truncate">{i.label}</span>
-                {!i.confirmed && <span className="font-mono text-[9px] uppercase text-muted-foreground">est</span>}
                 <span className="ml-auto font-mono">{rupees(i.amount)}</span>
               </div>
             ))}
@@ -120,7 +113,7 @@ export function CostsPanel({ bundle, report }: { bundle: TripBundle; report: Cos
         </p>
       ))}
       <p className="text-[10px] text-muted-foreground">
-        Fuel is split among the people on each leg, bookings among their guests, entry fees among those present. Tolls not included.
+        An estimate: fuel from route distance, mileage and fuel price; entry from each stop&apos;s ticket price. Fuel is split among the people on each leg, entry fees among those present. Tolls not included.
       </p>
     </div>
   );
@@ -137,7 +130,7 @@ function Tile({ label, value, sub, accent }: { label: string; value: string; sub
 }
 
 function ExtrasForm({ extras }: { extras: CostExtras }) {
-  const actions = useBookingActions();
+  const actions = useCostActions();
   const [f, setF] = useState(extras);
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify(f) !== JSON.stringify(extras);

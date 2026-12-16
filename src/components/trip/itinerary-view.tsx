@@ -1,6 +1,6 @@
 "use client";
 
-import { BedDouble, CalendarClock, Car, Ticket, TriangleAlert } from "lucide-react";
+import { BedDouble, CalendarClock, Car, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatDuration, formatKm } from "@/lib/format";
 import { fmtTime, istDay, type Schedule } from "@/lib/trip/schedule";
@@ -19,7 +19,7 @@ const dayStartMs = (d: number) => d * DAY - IST;
 
 type Block = {
   key: string;
-  kind: "drive" | "visit" | "night" | "slot";
+  kind: "drive" | "visit" | "night";
   from: number;
   to: number;
   label: string;
@@ -27,7 +27,7 @@ type Block = {
   stopId: number | null;
 };
 
-type AgendaItem = { at: number; text: string; sub?: string; w?: HourWeather | null; stopId: number | null; icon: "start" | "stop" | "drive" | "night" | "slot" | "end"; color: string };
+type AgendaItem = { at: number; text: string; sub?: string; w?: HourWeather | null; stopId: number | null; icon: "start" | "stop" | "drive" | "night" | "end"; color: string };
 
 /** The trip laid out in days and hours: one 24-hour bar per day plus a short agenda. */
 export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; view: ViewData; schedule: Schedule }) {
@@ -59,15 +59,15 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
         agenda.push({ at: st.departAt, text: `Leave ${name}`, sub: bundle.journeys.length > 1 ? jName : undefined, stopId: st.stopId, icon: "start", color });
       }
       if (st.arriveAt != null && st.departAt != null) {
-        const night = st.hold === "overnight" || st.hold === "hotel";
-        blocks.push({ key: `s${st.stopId}`, kind: night ? "night" : st.hold === "slot" ? "slot" : "visit", from: st.arriveAt, to: st.departAt, label: name, color, stopId: st.stopId });
+        const night = st.hold === "overnight";
+        blocks.push({ key: `s${st.stopId}`, kind: night ? "night" : "visit", from: st.arriveAt, to: st.departAt, label: name, color, stopId: st.stopId });
         agenda.push({
           at: st.arriveAt,
           text: name,
-          sub: `${fmtTime(st.arriveAt)}–${fmtTime(st.departAt)} · ${night ? "overnight" : formatDuration((st.departAt - st.arriveAt) / 1000)}${st.waitMin ? ` · wait ${st.waitMin}m` : ""}`,
+          sub: `${fmtTime(st.arriveAt)}–${fmtTime(st.departAt)} · ${night ? "overnight" : formatDuration((st.departAt - st.arriveAt) / 1000)}`,
           stopId: st.stopId,
           w: weather[`s${st.stopId}`],
-          icon: night ? "night" : st.hold === "slot" ? "slot" : "stop",
+          icon: night ? "night" : "stop",
           color,
         });
       }
@@ -174,7 +174,7 @@ export function ItineraryView({ bundle, view, schedule }: { bundle: TripBundle; 
                         "absolute flex items-center overflow-hidden whitespace-nowrap rounded-sm px-1 text-left text-[10px] leading-none",
                         b.kind === "drive" ? "inset-y-2.5 text-background" : "inset-y-1 border",
                         b.kind === "night" && "border-indigo-400/40 bg-indigo-400/15 text-indigo-200",
-                        (b.kind === "visit" || b.kind === "slot") && "bg-background/70 text-foreground",
+                        b.kind === "visit" && "bg-background/70 text-foreground",
                         !b.stopId && "cursor-default",
                       )}
                       style={{
@@ -270,7 +270,6 @@ function AgendaIcon({ icon, color }: { icon: AgendaItem["icon"]; color: string }
   const cls = "size-3.5 shrink-0";
   if (icon === "drive") return <Car className={cls} style={{ color }} />;
   if (icon === "night") return <BedDouble className={cn(cls, "text-indigo-300")} />;
-  if (icon === "slot") return <Ticket className={cls} style={{ color }} />;
   if (icon === "end" || icon === "start") return <span className="size-2.5 shrink-0 rounded-full border-2" style={{ borderColor: color, background: icon === "end" ? color : "transparent" }} />;
   return <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />;
 }

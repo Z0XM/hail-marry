@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { handler } from "@/lib/api";
 import { requireUser } from "@/lib/auth/session";
-import { deletePhoto, getPhoto } from "@/lib/trip/ledger";
+import { deletePhoto, getPhoto } from "@/lib/trip/photos";
 
 type Ctx = RouteContext<"/api/photos/[id]">;
 

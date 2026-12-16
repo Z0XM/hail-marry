@@ -51,7 +51,7 @@ function planShift(ctx: Ctx, stopId: number, offset: number) {
       journeys = journeys.map((j) => (j.id === journey.id ? { ...j, departureAt: fixed } : j));
       ops.push({ kind: "journey", at: leave });
     }
-    how = time.hold === "fixed" ? "changes the fixed leave time" : `sets a fixed leave time${time.hold === "hotel" ? " (instead of check-out)" : ""}`;
+    how = time.hold === "fixed" ? "changes the fixed leave time" : "sets a fixed leave time";
   }
 
   const s2 = buildSchedule({ ...bundle, journeys, stops, plan: ctx.plan });
@@ -69,7 +69,7 @@ function knockOn(ctx: Ctx, stopId: number, s2: Schedule, journeyId: number) {
     if (k <= idx || st.arriveAt == null) continue;
     const old = schedule.stopTimes.get(st.stopId)?.arriveAt;
     if (old == null) continue;
-    const important = k === idx + 1 || st.hold === "overnight" || st.hold === "hotel" || st.hold === "fixed" || st.hold === "slot" || st.hold === "end";
+    const important = k === idx + 1 || st.hold === "overnight" || st.hold === "fixed" || st.hold === "end";
     if (important) rows.push({ key: `s${st.stopId}`, label: k === idx + 1 ? `${name(st.stopId)} (next)` : name(st.stopId), before: old, after: st.arriveAt });
   }
   for (const j2 of s2.journeys) {

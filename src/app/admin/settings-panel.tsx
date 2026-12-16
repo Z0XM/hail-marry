@@ -257,7 +257,7 @@ export function AiPanel() {
           </div>
         </label>
       </div>
-      <p className="text-[11px] text-muted-foreground">People can switch Haiku ↔ Sonnet in the chat; the cap applies either way. Place notes and booking extraction count too.</p>
+      <p className="text-[11px] text-muted-foreground">People can switch Haiku ↔ Sonnet in the chat; the cap applies either way. Place notes count too.</p>
       <div>
         <div className="mb-1 flex justify-between font-mono text-[11px] text-muted-foreground">
           <span>Spend, last 30 days</span>

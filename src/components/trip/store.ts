@@ -5,7 +5,6 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { PlaceSummary } from "@/lib/geo/types";
 import type { LiveSnapshot } from "@/lib/live/types";
 import type { NearbyKind, NearbyPlace } from "@/lib/geo/nearby-types";
-import type { BookingType } from "@/lib/trip/types";
 
 export type Selection =
   | { kind: "place"; place: PlaceSummary; allowed: boolean; loading?: boolean }
@@ -16,9 +15,8 @@ export type Selection =
   | { kind: "road"; lat: number; lng: number; journeyId: number; fromId: number; toId: number; fraction: number }
   | null;
 
-export type Panel = "live" | "stops" | "plan" | "tools" | "bookings" | "costs" | "notes" | "log" | "lists" | "ai";
+export type Panel = "live" | "stops" | "plan" | "tools" | "costs" | "notes" | "log" | "ai";
 
-export type BookingDraft = { id?: number; stopId?: number | null; type?: BookingType };
 
 type Camera = { lat: number; lng: number; zoom?: number } | { fit: { lat: number; lng: number }[] };
 
@@ -66,9 +64,6 @@ type UI = {
   setBriefingOpen: (o: boolean) => void;
   sosOpen: boolean;
   setSosOpen: (o: boolean) => void;
-  /** Booking editor: null = closed. */
-  bookingDraft: BookingDraft | null;
-  setBookingDraft: (d: BookingDraft | null) => void;
   toggleLayer: (l: keyof UI["layers"]) => void;
   setupOpen: boolean;
   setSetupOpen: (o: boolean) => void;
@@ -132,8 +127,6 @@ export const useUI = create<UI>()(
       setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
       sosOpen: false,
       setSosOpen: (sosOpen) => set({ sosOpen }),
-      bookingDraft: null,
-      setBookingDraft: (bookingDraft) => set({ bookingDraft }),
       toggleLayer: (l) => set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
       setupOpen: false,
       setSetupOpen: (setupOpen) => set({ setupOpen }),

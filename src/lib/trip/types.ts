@@ -64,33 +64,6 @@ export type TravellerDTO = {
   absentLegs: number[];
 };
 
-export type BookingType = "hotel" | "ticket" | "activity" | "restaurant" | "transport" | "other";
-export type PaymentStatus = "unpaid" | "paid" | "pay_at_venue" | "partial";
-
-export type BookingFileDTO = { id: number; name: string; mime: string; size: number };
-
-export type BookingDTO = {
-  id: number;
-  stopId: number | null;
-  type: BookingType;
-  title: string;
-  startsAt: string | null;
-  endsAt: string | null;
-  /** Public visitors get only type, stop and dates; everything below is null for them. */
-  masked: boolean;
-  provider: string | null;
-  confirmationNo: string | null;
-  address: string | null;
-  phone: string | null;
-  cost: number | null;
-  costBasis: "total" | "per_person";
-  paymentStatus: PaymentStatus;
-  paidAmount: number | null;
-  guests: number[] | null;
-  notes: string | null;
-  files: BookingFileDTO[];
-};
-
 export type TimingSettings = {
   /** "HH:MM" IST — when the crew sets off after a night's rest. */
   dayStart: string;
@@ -142,15 +115,11 @@ export type TripBundle = {
   /** journeyId → backup plan this viewer is looking at; `stops`/`journeys` already show it. */
   planView: PlanView;
   notes: NoteDTO[];
-  bookings: BookingDTO[];
   /** Crew only (empty for public visitors). */
   travellers: TravellerDTO[];
   timing: TimingSettings;
   region: RegionDTO;
   /** Crew only. */
-  expenses: ExpenseDTO[];
-  fuelLogs: FuelLogDTO[];
-  checklists: ChecklistItemDTO[];
   photos: StopPhotoDTO[];
   canUndo: boolean;
   canRedo: boolean;
@@ -212,30 +181,4 @@ export type JourneyPlan = Plan & { journeyId: number };
 
 export type TripPlan = { journeys: JourneyPlan[] };
 
-export type ExpenseCategory = "fuel" | "food" | "stay" | "tickets" | "tolls" | "parking" | "shopping" | "other";
-export type ExpenseDTO = {
-  id: number;
-  paidBy: number | null;
-  amount: number;
-  label: string;
-  category: ExpenseCategory;
-  legAnchorId: number | null;
-  splitAmong: number[] | null;
-  spentAt: string;
-  fuelLogId: number | null;
-};
-export type FuelLogDTO = {
-  id: number;
-  litres: number;
-  amount: number | null;
-  odometerKm: number | null;
-  fullTank: boolean;
-  lat: number | null;
-  lng: number | null;
-  station: string | null;
-  paidBy: number | null;
-  filledAt: string;
-};
-export type ChecklistKind = "packing" | "documents" | "car";
-export type ChecklistItemDTO = { id: number; list: ChecklistKind; text: string; done: boolean; assignee: number | null; order: number };
 export type StopPhotoDTO = { id: number; stopId: number; name: string; size: number };

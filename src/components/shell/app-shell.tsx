@@ -1,7 +1,7 @@
 "use client";
 
 import type { MapMouseEvent } from "@vis.gl/react-google-maps";
-import { Car, ListChecks, CalendarClock, CalendarCheck, Wrench, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
+import { Car, CalendarClock, Wrench, CalendarRange, Command, IndianRupee, List, LocateFixed, Map as MapIcon, Radio, Redo2, ScrollText, Settings2, StickyNote, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CameraController, DroppedPin, NoteMarkers, RouteLayer, StopMarkers } from "@/components/map/layers";
@@ -22,11 +22,8 @@ import { LocationSharer } from "@/components/live/location-sharer";
 import { MissionBar } from "@/components/live/mission-bar";
 import { Logo } from "@/components/shell/logo";
 import { UserMenu } from "@/components/shell/user-menu";
-import { BookingDialog } from "@/components/trip/booking-dialog";
-import { BookingsPanel } from "@/components/trip/bookings-panel";
 import { CommandPalette } from "@/components/trip/command-palette";
-import { ChecklistsPanel } from "@/components/trip/checklists-panel";
-import { MoneyPanel } from "@/components/trip/money-panel";
+import { CostsPanel } from "@/components/trip/costs-panel";
 import { ItineraryView } from "@/components/trip/itinerary-view";
 import { TimelinePanel } from "@/components/trip/timeline-panel";
 import { LogPanel } from "@/components/trip/log-panel";
@@ -284,7 +281,6 @@ export function AppShell({ user, maps }: { user: PublicUser | null; maps: MapsCo
       </footer>
 
       {bundle && <SelectionCard bundle={bundle} plan={plan} schedule={schedule} user={user} />}
-      {bundle && user && <BookingDialog bundle={bundle} />}
       {bundle && user && <ListImportDialog bundle={bundle} list={list} onClose={() => setList(null)} />}
       {bundle && user && <SetupDialog bundle={bundle} />}
       {user && <NoteComposer listenDraft />}
@@ -335,9 +331,7 @@ function Panel({
     { id: "stops", label: "Stops", icon: List },
     { id: "plan", label: "Plan", icon: CalendarClock, badge: errors },
     { id: "tools", label: "Tools", icon: Wrench },
-    { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: undefined },
-    ...(user ? [{ id: "costs" as const, label: "Money", icon: IndianRupee }] : []),
-    ...(user ? [{ id: "lists" as const, label: "Lists", icon: ListChecks }] : []),
+    ...(user ? [{ id: "costs" as const, label: "Costs", icon: IndianRupee }] : []),
     { id: "notes", label: "Notes", icon: StickyNote, badge: undefined },
     ...(user && !mobile ? [{ id: "log" as const, label: "Log", icon: ScrollText }] : []),
   ];
@@ -363,9 +357,7 @@ function Panel({
       {current === "stops" && <StopsPanel bundle={bundle} view={view} user={user} schedule={schedule} plan={plan} />}
       {current === "plan" && <TimelinePanel bundle={bundle} view={view} schedule={schedule} user={user} />}
       {current === "tools" && <ToolsPanel bundle={bundle} view={view} schedule={schedule} user={user} refuels={refuels} />}
-      {current === "bookings" && <BookingsPanel bundle={bundle} user={user} />}
-      {current === "costs" && user && bundle.trip && <MoneyPanel bundle={bundle} report={costs} view={view} schedule={schedule} userId={user.id} />}
-      {current === "lists" && bundle.trip && <ChecklistsPanel bundle={bundle} user={user} />}
+      {current === "costs" && user && bundle.trip && <CostsPanel bundle={bundle} report={costs} />}
       {current === "notes" && <NotesPanel bundle={bundle} user={user} />}
       {current === "log" && user && <LogPanel bundle={bundle} />}
     </>
