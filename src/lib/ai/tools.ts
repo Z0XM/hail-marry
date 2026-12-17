@@ -162,14 +162,27 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "propose_plan",
-    description: `Plan several stops at once (e.g. a day or a city): minutes at each stop, fixed leave times, overnights, accepting your own add_stop suggestions, turning stops on/off, and the visiting order of a leg.
+    description: `Plan several stops at once (e.g. a day or a city): minutes at each stop, fixed leave times, overnights, accepting your own add_stop suggestions, turning stops on/off, visiting a stop again, and the visiting order of a leg.
 Returns the resulting timetable and any new schedule problems, so you can check the times. Use preview_only=true to try drafts privately; then call once with preview_only=false to show the user ONE card they apply in a click (one undo step).
-How the schedule works: a journey goes city to city (main cities are 'anchors'); other stops belong to the leg after the city they follow. A stop's leave time = arrival + minutes there, unless leave_at is set (then it leaves exactly then) or it's overnight (then it leaves next morning at the trip's day start). To visit places in a city over several days, put them on the leg that starts at that city, order them, and mark the last stop of each day overnight (or add a hotel stop). Meals are stops too (kind meal).`,
+How the schedule works: a journey goes city to city (main cities are 'anchors'); other stops belong to the leg after the city they follow. A stop's leave time = arrival + minutes there, unless leave_at is set (then it leaves exactly then) or it's overnight (then it leaves next morning at the trip's day start). To visit places in a city over several days, put them on the leg that starts at that city, order them, and mark the last stop of each day overnight (or add a hotel stop). Meals are stops too (kind meal).
+Coming back to a place (the hotel after a day out, a base city): list it in 'again' with a new_id of -1, -2…, then use that new_id like a stop id in 'orders' and 'changes' (e.g. order [sight A, sight B, -1] and mark -1 overnight). add_stop refuses places already on the trip; this is the way to visit one twice.`,
     input_schema: {
       type: "object",
       properties: {
         title: { type: "string", description: "Short name, e.g. 'Udaipur 1–2 Jan + Kumbhalgarh'" },
         preview_only: { type: "boolean", description: "true = just return the timetable, don't show the user a card" },
+        again: {
+          type: "array",
+          description: "Stops to visit again later. Each copy gets new_id (a negative number you choose) for use in changes and orders.",
+          items: {
+            type: "object",
+            properties: {
+              stop_id: { type: "integer", description: "The existing stop to come back to" },
+              new_id: { type: "integer", description: "Stand-in id for the second visit: -1, -2…" },
+            },
+            required: ["stop_id", "new_id"],
+          },
+        },
         changes: {
           type: "array",
           items: {
@@ -337,7 +350,7 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
       const region = await getRegion();
       if (!isAllowed(region.states, place.state, place.lat, place.lng)) return { error: `Outside the trip region (${region.states.join(", ")})` };
       const dup = ctx.inp.stops.find((s) => (place!.placeId && s.placeId === place!.placeId) || haversineMeters(s, place!) < 150);
-      if (dup) return { error: `Already in the trip as [${dup.id}] ${dup.name}. To come back to it later (a hotel after sightseeing, say), tell the user to open that stop and press "Add again".` };
+      if (dup) return { error: `Already in the trip as [${dup.id}] ${dup.name}. To come back to it later (a hotel after sightseeing, say), use propose_plan with 'again'.` };
       const row = await addStop(
         ctx.user,
         {
@@ -509,10 +522,14 @@ async function proposePlan(input: Record<string, unknown>, ctx: ToolCtx) {
     .object({
       title: z.string().min(1).max(200),
       preview_only: z.boolean().optional(),
+      again: z
+        .array(z.object({ stop_id: id, new_id: z.number().int().max(-1) }))
+        .max(20)
+        .optional(),
       changes: z
         .array(
           z.object({
-            stop_id: id,
+            stop_id: z.number().int(),
             dwell_min: z.number().int().min(0).max(4320).optional(),
             leave_at: z.string().max(40).optional(),
             clear_leave_at: z.boolean().optional(),
@@ -524,11 +541,12 @@ async function proposePlan(input: Record<string, unknown>, ctx: ToolCtx) {
         )
         .max(60)
         .optional(),
-      orders: z.array(z.object({ journey_id: id, after_city_id: id, stop_ids: z.array(id).min(1).max(25) })).max(10).optional(),
+      orders: z.array(z.object({ journey_id: id, after_city_id: id, stop_ids: z.array(z.number().int()).min(1).max(25) })).max(10).optional(),
     })
     .parse(input);
   const batch: PlanBatch = {
     title: a.title,
+    repeats: (a.again ?? []).map((r) => ({ ref: r.new_id, stopId: r.stop_id })),
     changes: (a.changes ?? []).map((c) => ({
       stopId: c.stop_id,
       dwellMin: c.dwell_min,
@@ -547,14 +565,15 @@ async function proposePlan(input: Record<string, unknown>, ctx: ToolCtx) {
     return { error: (e as Error).message };
   }
   const { schedule } = await computePlan(ctx.inp, stops);
-  const touched = new Set([...batch.changes.map((c) => stops.find((s) => s.id === c.stopId)?.journeyId), ...batch.orders.map((o) => o.journeyId)].filter((x): x is number => x != null));
+  const touched = new Set([...batch.repeats.map((r) => stops.find((s) => s.id === r.ref)?.journeyId), ...batch.changes.map((c) => stops.find((s) => s.id === c.stopId)?.journeyId), ...batch.orders.map((o) => o.journeyId)].filter((x): x is number => x != null));
   const table = [...touched].flatMap((jid) => [`## ${ctx.inp.journeys.find((j) => j.id === jid)?.name ?? jid}`, ...timetable(schedule, stops, jid)]);
   const problems = schedule.conflicts.filter((c) => c.level !== "info" && !ctx.schedule.conflicts.some((x) => x.message === c.message)).map((c) => c.message);
   const imp = await impact(ctx, stops);
   if (a.preview_only) return { timetable: table, new_problems: problems, impact: imp, status: "preview only — nothing shown to the user yet" };
 
-  const name = (sid: number) => stops.find((s) => s.id === sid)?.name ?? `#${sid}`;
+  const name = (sid: number) => `${stops.find((s) => s.id === sid)?.name ?? `#${sid}`}${sid < 0 ? " (again)" : ""}`;
   const lines = [
+    ...batch.repeats.map((r) => `Come back to ${name(r.stopId)}`),
     ...batch.orders.map((o) => `Order after ${name(o.fromAnchorId)}: ${o.stopIds.map(name).join(" → ")}`),
     ...batch.changes.map((c) => {
       const bits = [

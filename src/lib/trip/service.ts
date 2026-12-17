@@ -9,7 +9,7 @@ import { getSetting } from "@/lib/settings";
 import { recordChange } from "./changes";
 import { applyBatch, BATCH_FIELDS, type PlanBatch } from "./plan-batch";
 import { backupSettings, loadPlanRows, pickBackups, readPlanView, settingsOf, toPlanDTO, viewedBackups, writePlanStops } from "./plan-view";
-import { overlayPlans, PLAN_FIELDS, stopInPlan, type PlanStopFields } from "./plan-variants";
+import { overlayPlans, pickPlanFields, PLAN_FIELDS, stopInPlan, type PlanStopFields } from "./plan-variants";
 import { bestJourneyFor } from "./planner";
 import { DEFAULT_EXTRAS } from "./costs";
 import { loadTravellers } from "./crew";
@@ -654,7 +654,54 @@ export async function applyPlanBatch(user: User, batch: PlanBatch, viaAi = true)
   const after: Stop[] = [];
   const planUpdates = new Map<number, Map<number, Partial<PlanStopFields>>>();
   let changed = 0;
+  // Visits again: insert the copies first. In a backup plan the copy is on in that plan only.
+  for (const s of next.filter((x) => x.id < 0)) {
+    const src = rows.find((r) => r.id === batch.repeats.find((r2) => r2.ref === s.id)?.stopId);
+    const backup = backups.get(s.journeyId);
+    const fields = {
+      enabled: s.enabled,
+      priority: s.priority,
+      order: s.order,
+      orderLocked: s.orderLocked,
+      segment: s.segment,
+      dwellMin: s.dwellMin,
+      overnight: s.overnight,
+      fixedDepartAt: s.fixedDepartAt ? new Date(s.fixedDepartAt) : null,
+    };
+    const [row] = await db
+      .insert(schema.stops)
+      .values({
+        tripId: trip.id,
+        journeyId: s.journeyId,
+        name: s.name,
+        address: s.address,
+        lat: s.lat,
+        lng: s.lng,
+        placeId: s.placeId,
+        kind: s.kind,
+        costPerPerson: s.costPerPerson,
+        notes: s.notes,
+        phone: s.phone,
+        website: s.website,
+        details: src?.details ?? null,
+        source: "manual",
+        state: "accepted",
+        createdBy: user.id,
+        ...fields,
+        ...(backup ? { enabled: false } : {}),
+      })
+      .returning();
+    changed++;
+    after.push(row);
+    if (backup) {
+      const m = planUpdates.get(s.journeyId) ?? new Map();
+      m.set(row.id, pickPlanFields(s));
+      planUpdates.set(s.journeyId, m);
+      prev.set(row.id, { ...s, id: row.id });
+    }
+  }
   for (const s of next) {
+    if (s.id < 0) continue;
     const p = prev.get(s.id)!;
     const patch: Record<string, unknown> = {};
     for (const f of BATCH_FIELDS) if (s[f] !== p[f]) patch[f] = s[f];

@@ -1,5 +1,5 @@
 // A batch of stop edits applied together (one undo step): stays, leave times, overnights,
-// accepting suggestions, and pinning the visiting order of a leg. Used by the co-pilot's
+// accepting suggestions, visiting a stop again, and pinning the visiting order of a leg. Used by the co-pilot's
 // propose_plan tool (preview) and the apply endpoint.
 
 import { z } from "zod";
@@ -7,6 +7,11 @@ import type { StopDTO } from "./types";
 
 export const planBatchSchema = z.object({
   title: z.string().trim().min(1).max(200),
+  /** Visit an existing stop again (back to the hotel…). `ref` is a negative stand-in id that changes/orders use. */
+  repeats: z
+    .array(z.object({ ref: z.number().int().max(-1), stopId: z.number().int().min(1) }))
+    .max(20)
+    .default([]),
   changes: z
     .array(
       z.object({
@@ -44,6 +49,27 @@ export function istIso(s: string): string {
 export function applyBatch(stops: StopDTO[], batch: PlanBatch): StopDTO[] {
   const out = stops.map((s) => ({ ...s }));
   const byId = new Map(out.map((s) => [s.id, s]));
+  let nextOrder = Math.max(0, ...out.map((s) => s.order)) + 1;
+  for (const r of batch.repeats) {
+    const src = byId.get(r.stopId);
+    if (!src || r.stopId < 0) throw new Error(`No stop ${r.stopId} to visit again`);
+    if (byId.has(r.ref)) throw new Error(`Visit-again id ${r.ref} is used twice`);
+    const copy: StopDTO = {
+      ...src,
+      id: r.ref,
+      kind: src.kind === "anchor" ? "visit" : src.kind,
+      enabled: true,
+      priority: "primary",
+      state: "accepted",
+      source: "manual",
+      fixedDepartAt: null,
+      segment: null,
+      orderLocked: false,
+      order: nextOrder++,
+    };
+    out.push(copy);
+    byId.set(r.ref, copy);
+  }
   for (const c of batch.changes) {
     const s = byId.get(c.stopId);
     if (!s) throw new Error(`No stop ${c.stopId}`);
