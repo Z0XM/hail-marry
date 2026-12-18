@@ -15,8 +15,9 @@ import { planRefuels, rangeKm } from "@/lib/trip/fuel";
 import { computePlan, type PlanInputs } from "@/lib/trip/plan-server";
 import { etaAlong, fmtDateTime, fmtTime, type Schedule } from "@/lib/trip/schedule";
 import { addStop, getRegion, toStopDTO } from "@/lib/trip/service";
-import type { StopDTO, TripPlan } from "@/lib/trip/types";
+import type { CarDTO, JourneyDTO, StopDTO, TripPlan } from "@/lib/trip/types";
 import { applyBatch, istIso, type PlanBatch } from "@/lib/trip/plan-batch";
+import { setupSchema, type SetupPayload } from "@/lib/trip/setup-schema";
 import { getNotes } from "./place-notes";
 import { placeKeyOf } from "./place-notes-types";
 
@@ -54,7 +55,18 @@ export type PlanProposal = {
   timetable: string[];
 };
 
-export type Proposal = StopProposal | PlanProposal;
+/** A Trip Setup change (journeys, main cities, departures, car): applied as a whole, one undo step. */
+export type SetupProposal = {
+  kind: "setup";
+  id: string;
+  summary: string;
+  lines: string[];
+  setup: SetupPayload;
+  impact: string | null;
+  timetable: string[];
+};
+
+export type Proposal = StopProposal | PlanProposal | SetupProposal;
 
 export type ToolCtx = {
   user: User;
@@ -217,6 +229,63 @@ Coming back to a place (the hotel after a day out, a base city): list it in 'aga
       required: ["title"],
     },
   },
+  {
+    name: "propose_setup",
+    description: `Change the trip's structure (what Trip Setup edits): create, edit or delete journeys; a journey's start, end and main cities ('anchors') and their order; departure times; the trip name; the car.
+Journeys you don't mention stay as they are. For a journey you edit, 'cities' (when given) is its FULL ordered list: start, main cities, end. Keep an existing city with {stop_id}; add a place with {place_id} from a search, {name, lat, lng}, or just {name} (looked up). Stops near a removed city stay but may move to another leg. Deleting a journey deletes its stops too.
+departure: "YYYY-MM-DDTHH:MM" in IST, or "after_previous" to leave when the previous journey ends (not for the first journey). To change only when the trip leaves, set just the first journey's departure.
+Returns the resulting timetable. Use preview_only=true to check privately, then ONE call with preview_only=false shows the user a card they apply in a click (one undo step).`,
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short name, e.g. 'Return via Jaipur, leave 6 am'" },
+        preview_only: { type: "boolean", description: "true = just return the timetable, don't show the user a card" },
+        trip_name: { type: "string" },
+        car: {
+          type: "object",
+          description: "Only the fields to change",
+          properties: {
+            name: { type: "string" },
+            fuel: { type: "string", enum: ["petrol", "diesel", "cng", "ev"] },
+            tank_litres: { type: "number" },
+            mileage_kmpl: { type: "number" },
+            reserve_pct: { type: "integer" },
+            fuel_price_per_litre: { type: "number" },
+          },
+        },
+        journeys: {
+          type: "array",
+          description: "Journeys to create (omit journey_id) or edit (give journey_id)",
+          items: {
+            type: "object",
+            properties: {
+              journey_id: { type: "integer", description: "Existing journey to edit; omit to create one" },
+              name: { type: "string", description: "e.g. 'Going', 'Return'" },
+              departure: { type: "string", description: "YYYY-MM-DDTHH:MM (IST) or 'after_previous'" },
+              position: { type: "integer", description: "1-based place among the journeys; new ones go last by default" },
+              cities: {
+                type: "array",
+                description: "FULL ordered list: start, main cities, end",
+                items: {
+                  type: "object",
+                  properties: {
+                    stop_id: { type: "integer", description: "An existing stop (keeps a city of this journey as is)" },
+                    place_id: { type: "string" },
+                    name: { type: "string" },
+                    lat: { type: "number" },
+                    lng: { type: "number" },
+                    stay_min: { type: "integer", description: "Minutes at a middle city (default 60; 0 at start and end)" },
+                  },
+                },
+              },
+            },
+          },
+        },
+        delete_journey_ids: { type: "array", items: { type: "integer" } },
+      },
+      required: ["title"],
+    },
+  },
 ];
 
 /** Short label shown in the chat while a tool runs. */
@@ -232,6 +301,7 @@ export const TOOL_LABEL: Record<string, string> = {
   get_friend_locations: "Checking the crew",
   plan_fuel: "Planning fuel",
   propose_plan: "Drafting the plan",
+  propose_setup: "Drafting the trip setup",
   web_search: "Searching the web",
 };
 
@@ -486,6 +556,9 @@ export async function runTool(name: string, raw: unknown, ctx: ToolCtx): Promise
     case "propose_plan":
       return proposePlan(input, ctx);
 
+    case "propose_setup":
+      return proposeSetup(input, ctx);
+
     case "plan_fuel": {
       const car = ctx.inp.car;
       if (!car || car.mileageKmpl <= 0) return { error: "No car set up (Trip Setup → car)" };
@@ -591,4 +664,238 @@ async function proposePlan(input: Record<string, unknown>, ctx: ToolCtx) {
   const proposal: PlanProposal = { kind: "plan", id: crypto.randomUUID(), summary: a.title, lines, batch, impact: imp, timetable: table };
   ctx.emit({ type: "proposal", proposal });
   return { proposed: a.title, timetable: table, new_problems: problems, impact: imp, status: "shown to the user as one card; not applied until they click Apply" };
+}
+
+type AnchorIn = SetupPayload["journeys"][number]["anchors"][number];
+type JourneyDraft = { id?: number; ref: number; name: string; departureAt: string | null; anchors: AnchorIn[] };
+
+const cityIn = z.object({
+  stop_id: id.optional(),
+  place_id: z.string().max(300).optional(),
+  name: z.string().trim().max(120).optional(),
+  lat: num.min(-90).max(90).optional(),
+  lng: num.min(-180).max(180).optional(),
+  stay_min: z.number().int().min(0).max(4320).optional(),
+});
+
+/** Trip Setup changes as one card: journeys, their main cities, departures, trip name, car. */
+async function proposeSetup(input: Record<string, unknown>, ctx: ToolCtx) {
+  let a;
+  try {
+    a = z
+      .object({
+        title: z.string().min(1).max(200),
+        preview_only: z.boolean().optional(),
+        trip_name: z.string().trim().min(1).max(80).optional(),
+        car: z
+          .object({
+            name: z.string().trim().min(1).max(60).optional(),
+            fuel: z.enum(["petrol", "diesel", "cng", "ev"]).optional(),
+            tank_litres: num.positive().max(200).optional(),
+            mileage_kmpl: num.positive().max(60).optional(),
+            reserve_pct: z.number().int().min(5).max(50).optional(),
+            fuel_price_per_litre: num.positive().max(500).optional(),
+          })
+          .optional(),
+        journeys: z
+          .array(
+            z.object({
+              journey_id: id.optional(),
+              name: z.string().trim().min(1).max(40).optional(),
+              departure: z.string().trim().max(40).optional(),
+              position: z.number().int().min(1).max(6).optional(),
+              cities: z.array(cityIn).min(2).max(12).optional(),
+            }),
+          )
+          .max(6)
+          .optional(),
+        delete_journey_ids: z.array(id).max(6).optional(),
+      })
+      .parse(input);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const { inp } = ctx;
+  const anchorsOf = (jid: number) => inp.stops.filter((s) => s.journeyId === jid && s.kind === "anchor").sort((x, y) => x.order - y.order);
+  const toAnchorIn = (s: StopDTO): AnchorIn => ({ id: s.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng, placeId: s.placeId, dwellMin: s.dwellMin });
+  const oldJourneys = [...inp.journeys].sort((x, y) => x.order - y.order);
+  let drafts: JourneyDraft[] = oldJourneys.map((j) => ({ id: j.id, ref: j.id, name: j.name, departureAt: j.departureAt, anchors: anchorsOf(j.id).map(toAnchorIn) }));
+
+  const resolveCity = async (c: z.infer<typeof cityIn>, journeyId: number | undefined, i: number, n: number): Promise<AnchorIn> => {
+    const middle = i > 0 && i < n - 1;
+    const stay = (old?: number) => c.stay_min ?? (old != null && !(old === 0 && middle) ? old : undefined);
+    if (c.stop_id != null) {
+      const s = inp.stops.find((x) => x.id === c.stop_id);
+      if (!s) throw new Error(`No stop ${c.stop_id}`);
+      const keep = s.kind === "anchor" && s.journeyId === journeyId;
+      return { ...(keep ? { id: s.id } : {}), name: s.name, address: s.address, lat: s.lat, lng: s.lng, placeId: s.placeId, dwellMin: keep ? stay(s.dwellMin) : stay() };
+    }
+    if (c.place_id) {
+      const p = await placeDetails(c.place_id).catch(() => null);
+      if (!p) throw new Error(`Couldn't look up place ${c.place_id}`);
+      return { name: c.name || p.name, address: p.address, lat: p.lat, lng: p.lng, placeId: p.placeId, state: p.state, dwellMin: stay() };
+    }
+    if (c.lat != null && c.lng != null && c.name) return { name: c.name, lat: c.lat, lng: c.lng, dwellMin: stay() };
+    if (c.name) {
+      const [hit] = await textSearch(c.name);
+      if (!hit) throw new Error(`Couldn't find "${c.name}" — search for it first and pass place_id or lat/lng`);
+      return { name: hit.name, address: hit.address, lat: hit.lat, lng: hit.lng, placeId: hit.placeId, dwellMin: stay() };
+    }
+    throw new Error("Each city needs stop_id, place_id, or a name");
+  };
+  const departureOf = (d: string) => (d === "after_previous" ? null : istIso(d));
+
+  const lines: string[] = [];
+  try {
+    for (const jid of a.delete_journey_ids ?? []) {
+      const j = oldJourneys.find((x) => x.id === jid);
+      if (!j) throw new Error(`No journey ${jid}`);
+      drafts = drafts.filter((d) => d.id !== jid);
+      const n = inp.stops.filter((s) => s.journeyId === jid && s.kind !== "anchor").length;
+      lines.push(`Delete journey ${j.name}${n ? ` and its ${n} stop${n > 1 ? "s" : ""}` : ""}`);
+    }
+    const moves: { d: JourneyDraft; position: number }[] = [];
+    for (const [k, e] of (a.journeys ?? []).entries()) {
+      let d: JourneyDraft;
+      if (e.journey_id != null) {
+        const found = drafts.find((x) => x.id === e.journey_id);
+        if (!found) throw new Error(`No journey ${e.journey_id}${a.delete_journey_ids?.includes(e.journey_id) ? " (you are deleting it)" : ""}`);
+        d = found;
+      } else {
+        if (!e.name || !e.cities) throw new Error("A new journey needs a name and cities (start … end)");
+        d = { ref: -(k + 1), name: e.name, departureAt: null, anchors: [] };
+        drafts.push(d);
+      }
+      const what: string[] = [];
+      if (e.name && e.name !== d.name && d.id != null) what.push(`rename to ${e.name}`);
+      if (e.name) d.name = e.name;
+      if (e.departure !== undefined) {
+        const dep = departureOf(e.departure);
+        if (dep !== d.departureAt || d.id == null) what.push(dep ? `leave ${fmtDateTime(Date.parse(dep))}` : "leave when the previous journey ends");
+        d.departureAt = dep;
+      }
+      if (e.cities) {
+        const list = await Promise.all(e.cities.map((c, i) => resolveCity(c, d.id, i, e.cities!.length)));
+        const before = d.anchors.map((x) => `${x.name}|${x.lat}|${x.lng}`).join(">");
+        const oldStay = new Map(d.anchors.map((x) => [x.id, x.dwellMin]));
+        d.anchors = list;
+        if (list.map((x) => `${x.name}|${x.lat}|${x.lng}`).join(">") !== before) what.push(list.map((x) => x.name).join(" → "));
+        for (const [i, x] of list.entries()) {
+          const middle = i > 0 && i < list.length - 1;
+          if (middle && x.id != null && x.dwellMin != null && x.dwellMin !== oldStay.get(x.id)) what.push(`stay ${formatDuration(x.dwellMin * 60)} in ${x.name}`);
+        }
+      }
+      if (e.position != null) moves.push({ d, position: e.position });
+      if (d.id == null) lines.push(`New journey ${d.name}: ${what.join("; ")}`);
+      else if (what.length) lines.push(`${d.name}: ${what.join("; ")}`);
+    }
+    for (const m of moves) {
+      drafts = drafts.filter((x) => x !== m.d);
+      drafts.splice(Math.min(m.position - 1, drafts.length), 0, m.d);
+      lines.push(`${m.d.name}: journey ${drafts.indexOf(m.d) + 1} of ${drafts.length}`);
+    }
+    if (!drafts.length) throw new Error("A trip needs at least one journey");
+    if (!drafts[0].departureAt) throw new Error(`The first journey (${drafts[0].name}) needs a departure time`);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+
+  const oldCar = inp.car;
+  const c = a.car ?? {};
+  const car = {
+    name: c.name ?? oldCar?.name,
+    fuel: c.fuel ?? oldCar?.fuel,
+    tankLitres: c.tank_litres ?? oldCar?.tankLitres,
+    mileageKmpl: c.mileage_kmpl ?? oldCar?.mileageKmpl,
+    reservePct: c.reserve_pct ?? oldCar?.reservePct,
+    fuelPricePerLitre: c.fuel_price_per_litre ?? oldCar?.fuelPricePerLitre,
+  };
+  const carBits = [
+    c.name && c.name !== oldCar?.name && `name ${c.name}`,
+    c.fuel && c.fuel !== oldCar?.fuel && c.fuel,
+    c.tank_litres != null && c.tank_litres !== oldCar?.tankLitres && `tank ${c.tank_litres} L`,
+    c.mileage_kmpl != null && c.mileage_kmpl !== oldCar?.mileageKmpl && `${c.mileage_kmpl} km/L`,
+    c.reserve_pct != null && c.reserve_pct !== oldCar?.reservePct && `reserve ${c.reserve_pct}%`,
+    c.fuel_price_per_litre != null && c.fuel_price_per_litre !== oldCar?.fuelPricePerLitre && `fuel ₹${c.fuel_price_per_litre}/L`,
+  ].filter(Boolean);
+  if (carBits.length) lines.unshift(`Car: ${carBits.join(", ")}`);
+  if (a.trip_name && a.trip_name !== inp.trip.name) lines.unshift(`Rename the trip to ${a.trip_name}`);
+
+  const parsed = setupSchema.safeParse({
+    name: a.trip_name ?? inp.trip.name,
+    car,
+    journeys: drafts.map((d) => ({ ...(d.id != null ? { id: d.id } : {}), name: d.name, departureAt: d.departureAt, anchors: d.anchors })),
+  });
+  if (!parsed.success) {
+    const msg = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    return { error: oldCar || a.car ? msg : `No car set up yet — give the car's name, fuel, tank_litres, mileage_kmpl, reserve_pct and fuel_price_per_litre. (${msg})` };
+  }
+  const setup = parsed.data;
+
+  // Preview: the trip as it would be, with stand-in ids for new journeys and cities.
+  let nextId = -1000;
+  const journeys2: JourneyDTO[] = drafts.map((d, i) => ({ id: d.id ?? d.ref, name: d.name, order: i, departureAt: d.departureAt }));
+  const kept = new Set(journeys2.map((j) => j.id));
+  const stops2: StopDTO[] = inp.stops.filter((s) => s.kind !== "anchor" && kept.has(s.journeyId));
+  for (const [k, d] of drafts.entries()) {
+    for (const [i, x] of d.anchors.entries()) {
+      const old = x.id != null ? inp.stops.find((s) => s.id === x.id) : undefined;
+      const base: StopDTO = old ?? {
+        id: 0,
+        journeyId: 0,
+        name: "",
+        address: null,
+        lat: 0,
+        lng: 0,
+        placeId: null,
+        kind: "anchor",
+        enabled: true,
+        priority: "primary",
+        order: 0,
+        orderLocked: false,
+        segment: null,
+        dwellMin: 0,
+        fixedDepartAt: null,
+        overnight: false,
+        costPerPerson: null,
+        notes: null,
+        phone: null,
+        website: null,
+        source: "manual",
+        state: "accepted",
+      };
+      stops2.push({
+        ...base,
+        id: old?.id ?? nextId--,
+        journeyId: journeys2[k].id,
+        kind: "anchor",
+        name: x.name,
+        address: x.address ?? null,
+        lat: x.lat,
+        lng: x.lng,
+        placeId: x.placeId ?? null,
+        order: i,
+        dwellMin: x.dwellMin ?? (i === 0 || i === d.anchors.length - 1 ? 0 : 60),
+      });
+    }
+  }
+  const car2: CarDTO = { id: oldCar?.id ?? 0, ...setup.car };
+  const inp2 = { ...inp, trip: { ...inp.trip, name: setup.name, departureAt: new Date(setup.journeys[0].departureAt!) }, journeys: journeys2, car: car2 };
+  let schedule: Schedule;
+  try {
+    ({ schedule } = await computePlan(inp2, stops2));
+  } catch (e) {
+    return { error: `Couldn't route it: ${(e as Error).message}` };
+  }
+  const table = journeys2.flatMap((j) => [`## ${j.name}`, ...timetable(schedule, stops2, j.id)]);
+  const problems = schedule.conflicts.filter((x) => x.level !== "info" && !ctx.schedule.conflicts.some((y) => y.message === x.message)).map((x) => x.message);
+  const endBefore = ctx.schedule.journeys.at(-1)?.endAt;
+  const endAfter = schedule.journeys.at(-1)?.endAt;
+  const impact = endAfter != null ? `Trip ends ${fmtDateTime(endAfter)}${endBefore != null && Math.abs(endAfter - endBefore) >= 5 * 60_000 ? ` instead of ${fmtDateTime(endBefore)}` : ""}` : null;
+  if (!lines.length) return { error: "That changes nothing" };
+  if (a.preview_only) return { timetable: table, new_problems: problems, impact, changes: lines, status: "preview only — nothing shown to the user yet" };
+
+  const proposal: SetupProposal = { kind: "setup", id: crypto.randomUUID(), summary: a.title, lines, setup, impact, timetable: table };
+  ctx.emit({ type: "proposal", proposal });
+  return { proposed: a.title, changes: lines, timetable: table, new_problems: problems, impact, status: "shown to the user as one card; not applied until they click Apply" };
 }

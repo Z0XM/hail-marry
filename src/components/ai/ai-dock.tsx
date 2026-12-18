@@ -189,15 +189,16 @@ export function AiDock({ user }: { user: PublicUser }) {
 
   const apply = async (msgIndex: number, p: Proposal) => {
     try {
-      if (p.kind === "plan") {
-        await api("/api/trip/plan-batch", { method: "POST", json: p.batch });
+      if (p.kind === "plan" || p.kind === "setup") {
+        if (p.kind === "plan") await api("/api/trip/plan-batch", { method: "POST", json: p.batch });
+        else await api("/api/trip/setup?via=ai", { method: "PUT", json: p.setup });
         qc.invalidateQueries({ queryKey: ["trip"] });
         toast(`Applied: ${p.summary}`, { action: { label: "Undo", onClick: () => actions.undo() } });
       } else await actions.updateStop(p.stopId, p.patch, `Applied: ${p.summary}`);
       dirty.current = true;
       setMsgs((all) => all.map((m, i) => (i === msgIndex ? { ...m, proposals: m.proposals?.map((x) => (x.id === p.id ? { ...x, status: "applied" } : x)) } : m)));
     } catch (e) {
-      if (p.kind === "plan") toast.error((e as Error).message);
+      if (p.kind === "plan" || p.kind === "setup") toast.error((e as Error).message);
     }
   };
   const dismiss = (msgIndex: number, p: Proposal) => {
@@ -318,8 +319,8 @@ export function AiDock({ user }: { user: PublicUser }) {
               )}
               {m.proposals?.map((p) => (
                 <div key={p.id} className={cn("rounded-md border p-2 text-xs", p.status ? "border-border opacity-60" : "border-info/50 bg-info/5")}>
-                  <div className="font-medium">{p.kind === "plan" ? `Plan: ${p.summary}` : p.summary}</div>
-                  {p.kind === "plan" && (
+                  <div className="font-medium">{p.kind === "plan" ? `Plan: ${p.summary}` : p.kind === "setup" ? `Trip setup: ${p.summary}` : p.summary}</div>
+                  {(p.kind === "plan" || p.kind === "setup") && (
                     <>
                       <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
                         {p.lines.map((l, k) => (
@@ -344,7 +345,7 @@ export function AiDock({ user }: { user: PublicUser }) {
                   ) : (
                     <div className="mt-1.5 flex gap-1.5">
                       <Button size="xs" onClick={() => apply(i, p)}>
-                        <Check /> {p.kind === "plan" ? "Apply all" : "Apply"}
+                        <Check /> {p.kind === "plan" || p.kind === "setup" ? "Apply all" : "Apply"}
                       </Button>
                       <Button size="xs" variant="ghost" onClick={() => dismiss(i, p)}>
                         Dismiss

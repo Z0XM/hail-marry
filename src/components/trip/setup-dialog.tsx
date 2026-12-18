@@ -33,7 +33,7 @@ export function SetupDialog({ bundle }: { bundle: TripBundle }) {
   const setOpen = useUI((s) => s.setSetupOpen);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90vh] grid-cols-1 overflow-x-hidden overflow-y-auto sm:max-w-xl">
         {open && <SetupForm bundle={bundle} onClose={() => setOpen(false)} />}
       </DialogContent>
     </Dialog>
@@ -291,8 +291,14 @@ function AnchorInput({
       {row.place ? (
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm">{row.place.name}</div>
-            {row.place.address && <div className="truncate text-[11px] text-muted-foreground">{row.place.address}</div>}
+            <div className="truncate text-sm" title={row.place.name}>
+              {row.place.name}
+            </div>
+            {row.place.address && (
+              <div className="truncate text-[11px] text-muted-foreground" title={row.place.address}>
+                {row.place.address}
+              </div>
+            )}
           </div>
           <Button size="xs" variant="ghost" onClick={() => onChange({ ...row, place: null })}>
             Change
@@ -300,7 +306,7 @@ function AnchorInput({
         </div>
       ) : (
         <PlaceSearch
-          className="flex-1"
+          className="min-w-0 flex-1"
           onPick={({ place, allowed }) => {
             if (!allowed) toast.warning(`${place.name} is outside the trip region`);
             onChange({ ...row, place });

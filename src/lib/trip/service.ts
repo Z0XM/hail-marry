@@ -188,7 +188,7 @@ export type SetupInput = {
 };
 
 /** Creates the trip on first run, or updates name/car/journeys and their anchors. */
-export async function saveSetup(user: User, input: SetupInput) {
+export async function saveSetup(user: User, input: SetupInput, viaAi = false) {
   const db = await getDb();
   if (!input.journeys.length) throw new HttpError(400, "Add at least one journey");
   for (const j of input.journeys) {
@@ -269,6 +269,7 @@ export async function saveSetup(user: User, input: SetupInput) {
   await recordChange(db, {
     tripId: trip.id,
     userId: user.id,
+    viaAi,
     action: "setup",
     summary: beforeTrip.length ? "Updated trip setup" : "Created the trip",
     before: { trips: beforeTrip as never, cars: beforeCar as never, journeys: beforeJourneys as never, stops: beforeStops as never },

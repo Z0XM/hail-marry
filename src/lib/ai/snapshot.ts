@@ -23,7 +23,8 @@ export function tripSnapshot(inp: PlanInputs, plan: TripPlan, schedule: Schedule
     const p = plan.journeys.find((x) => x.journeyId === j.id);
     const js = schedule.journeys.find((x) => x.journeyId === j.id);
     L.push("");
-    L.push(`## Journey ${j.id} "${j.name}"${p?.ready ? ` — ${formatKm(p.totals.distanceMeters)}, ${formatDuration(p.totals.driveSec)} driving` : ""}${js ? `, ${fmtDateTime(js.startAt)} → ${fmtDateTime(js.endAt)}` : ""}`);
+    const dep = j.departureAt ? `departure set to ${fmtDateTime(Date.parse(j.departureAt))}` : "departure: when the previous journey ends";
+    L.push(`## Journey ${j.id} "${j.name}"${p?.ready ? ` — ${formatKm(p.totals.distanceMeters)}, ${formatDuration(p.totals.driveSec)} driving` : ""}${js ? `, ${fmtDateTime(js.startAt)} → ${fmtDateTime(js.endAt)}` : ""} (${dep})`);
     if (js) {
       for (const [i, st] of js.stops.entries()) {
         const s = byId.get(st.stopId);
